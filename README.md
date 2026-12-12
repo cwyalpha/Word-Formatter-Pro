@@ -84,6 +84,8 @@ python wfp_cli.py format input.docx -o output.docx --set enable_title_after_blan
 
 ## 如何使用
 
+> **免安装在线试用**：受限于高分屏、macOS 权限或麒麟/信创环境不便本地部署时，可直接[在浏览器上传文档运行公文排版](https://socialistic.ai/zh/skill/word-formatter-pro-6b059c?utm_source=github&utm_medium=readme&utm_campaign=20261208-gov-doc-application-prep&utm_content=hyperlink)（基于仓库 `wfp_cli.py` / `skills/doc-format` 无界面 CLI 路径，无桌面 GUI；不含方正等版权字体，无自备字体时将使用替代字体；非 Windows 环境无 LibreOffice `soffice` 时仅处理 `.docx/.txt/.md`；成稿请人工核对后再用）。
+
 ### 方式一：直接运行程序 (推荐)
 
 1.  **下载程序**：访问项目的 [Github Releases](https://github.com/cwyalpha/Word-Formatter-Pro/releases) 或 [Gitee Releases](https://gitee.com/cwyalpha/Word-Formatter-Pro/releases) 页面下载对应系统的成品程序。Windows 用户下载 `.exe`；Kylin/Linux 用户下载 `.AppImage`；macOS Apple Silicon 用户下载 `macOS-arm64.app.zip`。

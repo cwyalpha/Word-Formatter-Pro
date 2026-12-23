@@ -14,9 +14,11 @@ Word-Formatter-Pro 是一款面向公文、报告和常规 Word 文档的桌面�
 
 ### 智能识别与处理
 
-*   **主标题与副标题识别**：自动识别文档开头连续居中、字体字号一致的主标题；主标题下方字体字号不同的居中段落会识别为副标题。TXT/MD 文本会将首个非层级标题段落作为题目。
+*   **主标题与副标题识别**：自动识别文档开头连续居中、字体字号一致的主标题；主标题下方字体字号不同的居中段落会识别为副标题。TXT/MD 通常将首个非层级标题段落作为题目，智能模式会排除开头的抬头。
 *   **四级标题识别**：自动识别“一、”、“（一）”、“1.”、“(1)”等常见层级标题，并分别应用对应格式和大纲级别。
-*   **二级标题段内格式化**：当二级标题与正文在同一段落时，例如 `（一）标题。正文...`，程序会在同一段落内为标题和正文分别应用格式。
+*   **二、三级标题段内格式化**支持在同一段中分别调整标题与正文，例如 `1.制定计划。各单位按期完成。`。
+*   **分项加粗**可选择仅加粗“一是”“二是”等序词，或加粗短引领句，默认关闭。
+*   **落款保护**默认保留已识别署名和日期的段落布局。按需启用盖章或不盖章排法。
 *   **图表标题定位**：自动查找图片或表格上方/下方最近的、居中的“图...”或“表...”标题，并套用图形标题或表格标题格式。
 *   **附件格式化**：可识别“附件”、“附件1”、“附件：”等附件标识，自动设置段前分页，并继续识别附件自身的主标题和副标题；当附件标识后没有附件标题/副标题时，不会跳过紧随其后的正文段落。
 *   **保留原有强调格式**：统一字体字号时，会尽量保留原有的加粗、斜体、下划线、字体颜色等格式。
@@ -48,7 +50,7 @@ Word-Formatter-Pro 是一款面向公文、报告和常规 Word 文档的桌面�
 *   **标题后留白**：主文、附件正文可分别选择“空一行”或“段落间距”。默认关闭，启用时默认选择空一行；已有空行时保留原数量，不重复添加。只作用于主标题／副标题组的末尾，空行采用正文行距；段落间距仍支持磅和行，旧配置保持原设置。
 *   **页面设置**：可设置上下左右页边距、页脚距、页码对齐方式和页码字体字号；可选择是否强制设置为 A4 纸张。
 *   **标题与正文样式**：可分别设置题目、副标题、一级标题、二级标题、正文/三四级标题的字体、字号和行距。
-*   **段落缩进修复**：正文和层级标题会统一清理残留的左缩进、悬挂缩进和固定首行缩进，再按规则设置标准首行缩进，避免出现缩进叠加。
+*   **首行缩进** 在“页面与正文 → 段落缩进”中设置策略和字符数。首行默认 2 字符，设为 0 可取消。只改段落属性，不插入空格。
 *   **字体选择增强**：所有字体下拉框会在内置推荐字体下方显示系统已安装字体，并用“── 已安装字体 ──”分隔；字体输入框仍支持手动输入未列出的字体名称。
 *   **数字和字母字体设置**：可勾选“自定义数字和字母字体”后单独选择西文/数字字体，默认值为 Times New Roman；未勾选时，数字和字母会跟随正文、标题等各自的字体设置。
 *   **TXT/MD 空行处理**：可通过下拉框选择不改动空行、删除单个空行或保留单个空行，同时支持将连续多个空行压缩为一个空行。
@@ -59,6 +61,49 @@ Word-Formatter-Pro 是一款面向公文、报告和常规 Word 文档的桌面�
 *   **配置方案管理**：支持加载配置、保存配置、保存为默认配置和恢复内置默认配置。
 *   **界面布局优化**：左侧集中处理文件/文本输入、输出目录、进度条和日志；右侧使用三个可独立滚动的标签页，四个配置按钮固定显示。输出目录独立记忆，并支持直接打开文件夹。
 *   **后台线程化处理**：排版任务会在后台线程中执行，批量处理期间可继续滚动日志和调整窗口；任务进行中关闭窗口会询问确认，并尽量刷新剩余日志。
+
+### 如何选择缩进策略
+
+| 策略 | CLI 和配置文件中的值 | 适用场景 |
+|---|---|---|
+| 智能缩进（默认） | `smart` | 普通正文和一至四级小标题统一缩进。主文或附件开头的主送机关、讲话称谓保留原有顶格或缩进，尽量保留版头、落款及版记的布局。 |
+| 保留原有顶格 | `preserve` | 沿用原来的 Word 正文规则，零缩进且没有前导空白的普通段落保留顶格。层级标题和纯文本正文仍按设置缩进。 |
+| 全部首行缩进 | `all` | 对普通正文和小标题统一应用首行设置，包含抬头。适合从网页复制的连续正文。 |
+
+三种模式都保护居中、右对齐和制表符等特殊布局。表格、图片、附件标识和已开启专项排版的落款仍走各自规则。附件清单首段与后续条目分开处理，后续条目保留原布局。旧配置没有 `first_line_indent_mode` 时使用智能模式。
+
+```bash
+python wfp_cli.py format input.docx -o output.docx --set first_line_indent_mode=smart --set first_line_indent_chars=2 -v
+```
+
+智能模式在本地按位置、称谓和文档结构判断，无需联网或调用 AI。比如“科技司：”“信息中心：”“各位领导、同事们：”原本顶格就保持顶格，原有缩进也予以保留。对开头未收录的称呼，程序会检查原本顶格、以中英文冒号结尾且无句号的短段，排除小标题和常见正文引导语。“现将有关事项通知如下：”作为正文缩进。请抽查跨段抬头、附件清单、特殊列表及落款。原文若用硬回车拆开一个自然段，程序无法可靠还原其续行。
+
+### 三级标题与分项加粗
+
+在“标题与附件 → 层级标题”设置三级标题字体、字号和加粗。字体和字号可分别选择“跟随正文”。旧配置默认沿用正文的字体、字号，保留原有加粗状态。四级标题仍跟随正文。
+
+程序识别 `1.`、`2．` 等编号，允许点号后有空白。`1.2025年度工作` 仍可识别。小数、数字日期、多级编号和有页码引导符的目录项不套用三级样式。例如“1.制定计划。各单位分工落实。”只对“1.制定计划。”应用三级样式。没有中文句号时按整段标题处理。
+
+“一是”至“十是”的分项加粗默认关闭。可选择仅加粗序词，或加粗到句号、分号、下一分项或段尾。短引领句超过 40 字时只加粗序词。仅在正文段首或明确的语句边界识别，保留其余文字原有加粗。
+
+```bash
+python wfp_cli.py format input.docx -o output.docx --set h3_font=黑体 --set h3_size=16 --set h3_bold=bold --set enumeration_bold_mode=marker
+```
+
+字体和字号设为 `inherit` 可恢复联动。加粗三态为 `preserve`、`bold`、`normal`。分项加粗选项为 `off`、`marker`、`lead`。
+
+### 落款与日期
+
+默认保留识别出的署名和日期段落的对齐、缩进、间距及分页设置。需要调整时，在“标题与附件 → 落款”启用落款格式化，并选择排法。
+
+- 盖章布局将日期右侧留出四字，署名与日期按水平中心对齐。
+- 不盖章布局使日期起点比署名靠右二字，按较长一行调整右侧留白。
+- 仅对确认安全的单一机关和独立日期段落清理外侧定位空格，再用正文的字体、字号和行距排版。附件正文落款和日期规范化需分别开启。规范化关闭时保留日期内部文字和空白。
+- 同段署名日期、联合署名、个人签名、图片、动态日期域、复杂表格等情况请按日志复核。程序不识别、添加或移动印章。字体替换和分页可能影响最终位置，建议在 Word 或 WPS 中检查。
+
+```bash
+python wfp_cli.py format input.docx -o output.docx --set enable_signature_formatting=true --set signature_layout=unsealed -v
+```
 
 ### 标题后留白的 CLI 用法
 
@@ -89,8 +134,8 @@ python wfp_cli.py format input.docx -o output.docx --set enable_title_after_blan
 1.  **下载程序**：访问项目的 [Github Releases](https://github.com/cwyalpha/Word-Formatter-Pro/releases) 或 [Gitee Releases](https://gitee.com/cwyalpha/Word-Formatter-Pro/releases) 页面下载对应系统的成品程序。Windows 用户下载 `.exe`；Kylin/Linux 用户下载 `.AppImage`；macOS Apple Silicon 用户下载 `macOS-arm64.app.zip`。
 2.  **运行程序**：Windows 下双击 `.exe` 即可使用；macOS 下解压 `.zip` 后双击 `.app`，未签名首次运行如遇系统拦截，可在“系统设置 > 隐私与安全性”中允许打开；Kylin/Linux 下运行发布包中的 `.AppImage`。如果系统未自动赋予执行权限，可在程序目录执行：
     ```bash
-    chmod +x Word-Formatter-Pro.v2.7.9.Kylin-V10.x86_64.AppImage
-    ./Word-Formatter-Pro.v2.7.9.Kylin-V10.x86_64.AppImage
+    chmod +x Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
+    ./Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
     ```
 3.  **可选依赖**：`.docx/.txt/.md` 可直接处理。Windows 下如需完整处理 `.doc/.wps`、修订和自动编号转文本，请确保已安装 **Microsoft Office** 或 **WPS Office**；macOS/Kylin/UOS/Linux 下通过 Python 默认转换自动编号，不调用 WPS/Word。如需在 macOS/Kylin/Linux 下处理 `.wps/.doc` 旧格式，请安装 LibreOffice：
     ```bash
@@ -136,10 +181,10 @@ python wfp_cli.py format input.docx -o output.docx --set enable_title_after_blan
 项目提供 `packaging/build_release.py`，打包时会创建干净的构建 venv，避免把开发机全局环境中的无关依赖一起打进程序。PyInstaller 不支持跨系统交叉打包，请在目标系统上运行对应命令：
 
 ```bash
-# macOS Apple Silicon：生成 release/Word-Formatter-Pro.v2.7.9.macOS-arm64.app.zip
+# macOS Apple Silicon：生成 release/Word-Formatter-Pro.v2.8.0.macOS-arm64.app.zip
 python3 packaging/build_release.py macos --arch arm64
 
-# Windows：生成 release/Word-Formatter-Pro.v2.7.9.exe
+# Windows：生成 release/Word-Formatter-Pro.v2.8.0.exe
 python packaging/build_release.py windows
 
 # Kylin/Linux x86_64：准备 Tk、venv、pip 和 AppImage 构建工具
@@ -151,7 +196,7 @@ curl -L -o packaging/tools/appimagetool-x86_64.AppImage \
   https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x packaging/tools/appimagetool-x86_64.AppImage
 
-# 生成 release/Word-Formatter-Pro.v2.7.9.Kylin-V10.x86_64.AppImage
+# 生成 release/Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
 python3 packaging/build_release.py kylin --arch x86_64 \
   --appimagetool "$PWD/packaging/tools/appimagetool-x86_64.AppImage"
 
@@ -165,17 +210,17 @@ bash packaging/build_uos_docker.sh aarch64
 powershell -ExecutionPolicy Bypass -File packaging/build_uos_docker.ps1 -Arch x86_64
 
 # 生成两个 UOS ARM64 产物：AppImage 和普通可执行文件
-# release/Word-Formatter-Pro.v2.7.9.UOS-V20.aarch64.AppImage
-# release/Word-Formatter-Pro.v2.7.9.UOS-V20.aarch64
+# release/Word-Formatter-Pro.v2.8.0.UOS-V20.aarch64.AppImage
+# release/Word-Formatter-Pro.v2.8.0.UOS-V20.aarch64
 
 # 也可在 x86_64 Docker 环境中通过 Miniforge/conda-forge 固定 Python 3.12
 # 构建 Kylin V10 SP1 版本
 docker build --platform linux/amd64 \
-  -t word-formatter-pro-kylin-builder:2.7.9 \
+  -t word-formatter-pro-kylin-builder:2.8.0 \
   -f packaging/Dockerfile.kylin .
 docker run --rm --platform linux/amd64 \
   -v "$PWD:/workspace" \
-  word-formatter-pro-kylin-builder:2.7.9 \
+  word-formatter-pro-kylin-builder:2.8.0 \
   python packaging/build_release.py kylin --arch x86_64 --reuse-venv \
   --appimagetool /usr/local/bin/appimagetool
 
@@ -283,6 +328,13 @@ A：不同文档的表格结构差异很大，自动调整可能改变原有表�
 A：会。macOS/Kylin/UOS/Linux 的“识别自动编号并转换为文字”默认勾选，包含正文、表格及模块支持的其他文档区域；可在全局选项关闭，或在 CLI 使用 `--set convert_auto_numbering=false`。旧配置缺少该字段时默认开启。编号与原文直接连接，例如 `1.测试`，不新增编号后空白；原文自身空白不由编号预处理删除。预处理保留有效缩进，后续排版仍按当前排版配置执行。不支持的编号保留自动编号并记录警告，继续排版；修订不自动接受。DOC/WPS 需先通过现有 LibreOffice 流程转换为 DOCX。Windows 不显示此开关，优先使用 WPS/Word，不可用时自动回退到 Python；此非 Windows 配置项不控制 Windows 回退。
 
 ## 版本更新记录
+
+### v2.8.0
+
+* 新增智能缩进、保留原有顶格、全部首行缩进三种策略。未指定策略的旧配置默认使用智能缩进，首行字符数仍沿用用户配置。
+* 识别主送机关、讲话称谓和附件边界，保护居中、右对齐的小标题和特殊列表布局。修正样式继承和首行设为 0 时的处理。
+* 增加三级标题独立样式和可选的“一是、二是”等分项加粗。默认保护落款布局，改进文稿边界识别和日期处理。
+* CLI 和 doc-format Skill 同步支持新设置。Skill 增加排版后的缩进与落款复核建议。详见 [v2.8.0 发布说明](packaging/release-notes-v2.8.0.md)。
 
 ### v2.7.9
 

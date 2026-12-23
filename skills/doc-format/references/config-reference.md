@@ -21,6 +21,16 @@
 | 题目字号改为小二 | `--set title_size=18` |
 | 一级标题字体改为黑体 | `--set h1_font=黑体` |
 | 二级标题字体改为楷体 | `--set h2_font=楷体` |
+| 三级标题用黑体三号、加粗 | `--set h3_font=黑体 --set h3_size=16 --set h3_bold=bold` |
+| 三级标题恢复跟随正文，保留原加粗 | `--set h3_font=inherit --set h3_size=inherit --set h3_bold=preserve` |
+| 三级标题强制不加粗 | `--set h3_bold=normal` |
+| 仅加粗“一是”“二是”等序词 | `--set enumeration_bold_mode=marker` |
+| 加粗短引领句，或关闭分项加粗 | `--set enumeration_bold_mode=lead`，默认 `off` |
+| 单机关落款按盖章排法 | `--set enable_signature_formatting=true --set signature_layout=sealed` |
+| 单机关落款按不盖章排法 | `--set enable_signature_formatting=true --set signature_layout=unsealed` |
+| 启用落款排版后同时处理附件正文 | `--set signature_include_attachments=true` |
+| 启用落款排版后规范静态日期 | `--set signature_normalize_date=true` |
+| 落款段前自定义 12 磅 | `--set signature_before_spacing_mode=custom --set signature_before_spacing=12 --set signature_before_spacing_unit=pt` |
 | 页码字体改为 Times New Roman | `--set page_number_font="Times New Roman"` |
 | 正文行距改为 30 磅 | `--set line_spacing=30` |
 | 正文行距改为 1.5 倍 | `--set line_spacing_unit=multiple --set line_spacing_multiple=1.5` |
@@ -45,6 +55,8 @@
 旧配置中的 `remove_blank_lines` 仍可读取；如未提供 `blank_line_mode`，CLI 会按旧字段映射到新的 TXT/MD 空行模式。
 
 行距默认沿用旧版磅值模式：`line_spacing_unit/title_line_spacing_unit/subtitle_line_spacing_unit/table_line_spacing_unit` 默认为 `pt`。切换为 `multiple` 后，对应的 `*_line_spacing_multiple` 默认按 `1.0` 单倍行距解释。
+
+`first_line_indent_mode` 支持 `smart`（默认，自动保护抬头）、`preserve`（保留 Word 原有顶格）、`all`（普通段落含抬头全部缩进）。`first_line_indent_chars` 独立于左右缩进单位，设为 0 时显式取消首行缩进。示例为 `--set first_line_indent_mode=smart --set first_line_indent_chars=2`。
 
 段落缩进默认沿用旧版厘米模式：`paragraph_indent_unit=cm` 时读取 `left_indent_cm/right_indent_cm`。需要字符单位时改为 `chars`，并设置 `left_indent_chars/right_indent_chars/first_line_indent_chars`，其中首行缩进默认 2 字符。
 

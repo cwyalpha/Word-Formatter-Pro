@@ -101,6 +101,41 @@ class GuiWorkflowTests(unittest.TestCase):
         self.gui.main_pane.sashpos(0, 360)
         self.root.update()
 
+    def test_third_level_and_enumeration_choices(self):
+        gui = self.gui
+        defaults = {'h3_font': 'inherit', 'h3_size': 'inherit', 'h3_bold': 'preserve', 'enumeration_bold_mode': 'off'}
+        changed = dict(h3_font='黑体', h3_size=17.5, h3_bold='normal', enumeration_bold_mode='lead')
+        for key in ('h3_font', 'h3_size'):
+            self.assertEqual(gui.entries[key].get(), '跟随正文')
+        for key, value in changed.items():
+            self.set_entry(key, value)
+        with patch('wfp_gui.messagebox.showinfo'):
+            gui.save_default_config()
+        saved = json.loads(Path(gui.default_config_path).read_text(encoding='utf8'))
+        gui.load_defaults()
+        for data, expected in [(saved, changed), ({'body_size': 19}, defaults)]:
+            gui._apply_config(data)
+            config = gui.collect_config()
+            self.assertEqual({k: config[k] for k in expected}, expected)
+
+    def test_indent_mode_roundtrip_and_old_config(self):
+        gui = self.gui
+        key = 'first_line_indent_mode'
+        self.assertEqual(gui.entries[key].get(), '智能缩进（推荐）')
+        for value, label in [('preserve', '保留原有顶格'), ('all', '全部首行缩进')]:
+            gui.entries[key].set(label)
+            with patch('wfp_gui.messagebox.showinfo'):
+                gui.save_default_config()
+            saved = json.loads(Path(gui.default_config_path).read_text(encoding='utf8'))
+            self.assertEqual(saved[key], value)
+            gui.load_defaults()
+            self.assertEqual(gui.collect_config()[key], 'smart')
+            gui._apply_config(saved)
+            self.assertEqual(gui.collect_config()[key], value)
+            saved.pop(key)
+            gui._apply_config(saved)
+            self.assertEqual(gui.collect_config()[key], 'smart')
+
     def test_tabs_save_all_settings_and_buttons_stay_visible(self):
         gui = self.gui
         notebook = gui.config_notebook

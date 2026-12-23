@@ -231,16 +231,110 @@ class SignatureDetectionTests(SignatureCase):
         doc.paragraphs[-2].runs[0].add_break()
         self.assertEqual(self.roles(doc), {})
 
-    def test_tab_or_trailing_padding_is_conservatively_skipped(self):
-        for text in ('2026年11月14日 ', '\t2026年11月14日', '2026年11月14日\u3000'):
-            self.assertEqual(self.roles(self.document(date_text=text)), {})
+    def test_padding_tabs_and_disabled_switches(self):
+        self.assertEqual(self.roles(self.document(date_text='\t2026年11月14日')), {})
+        for flag in ('0', 'off', 'false', '1', 'true'):
+            doc = self.document(date_text='2026年11月14日　')
+            para = doc.paragraphs[-1]
+            para.paragraph_format.tab_stops.add_tab_stop(Pt(16))
+            for parent, tag in [(para._p.get_or_add_pPr(), 'bidi'),
+                                (para.runs[0]._r.get_or_add_rPr(), 'rtl')]:
+                node = OxmlElement('w:' + tag)
+                node.set(qn('w:val'), flag)
+                parent.append(node)
+            self.assertEqual(len(self.roles(doc)), 0 if flag in ('1', 'true') else 2)
+
+    def test_imprint_and_new_centered_document(self):
+        doc = self.document()
+        doc.add_paragraph('抄送：市委办公室，')
+        doc.add_paragraph('市政府办公室，市财政局。')
+        doc.add_paragraph('市教育局 2026年11月 15 日印发')
+        self.assertEqual(len(self.roles(doc)), 2)
+        doc = self.document()
+        doc.add_paragraph('（此件公开发布）')
+        doc.add_paragraph('某某市实施方案').alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph('一、目标')
+        self.assertEqual(len(self.roles(doc)), 2)
+
+    def test_split_imprint_and_explicit_new_document(self):
+        doc = self.document()
+        doc.add_paragraph('附注：此件公开发布')
+        doc.add_paragraph('某某市教育局办公室')
+        doc.add_paragraph('2026年11月15日印发')
+        self.assertEqual(len(self.roles(doc)), 2)
+        doc = self.document()
+        doc.add_paragraph('全市安全检查方案').alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.add_paragraph('总体要求')
+        self.assertEqual(len(self.roles(doc)), 2)
+
+    def test_closing_and_standalone_date(self):
+        out = self.format(self.document('特此通知'))
+        self.assertEqual(self.attr(out.paragraphs[-2], 'ind', 'firstLineChars'), '200')
+        self.assertIsNone(out.paragraphs[-1].paragraph_format.right_indent)
+
+    def test_normalization_does_not_move_date_into_padding(self):
+        doc = self.document()
+        p = doc.paragraphs[-1]
+        p.clear()
+        p.add_run('　   ').italic = True
+        p.add_run('2026年01月02日')
+        p.add_run('  ')
+        out = self.format(doc, signature_normalize_date=True)
+        self.assertEqual([r.text for r in out.paragraphs[-1].runs], ['', '2026年1月2日', ''])
+
+    def test_complex_signatures_preserve_original_layout(self):
+        for name in ('王明', '某某市教育局、某某市财政局', '某某市财政局 2026年11月14日'):
+            doc = self.document(name)
+            if name.endswith('日'):
+                doc.paragraphs[-1]._p.getparent().remove(doc.paragraphs[-1]._p)
+            doc.paragraphs[2].paragraph_format.space_after = Pt(17)
+            result = self.format(doc)
+            self.assertEqual(result.paragraphs[2].paragraph_format.space_after, Pt(17))
+            self.assertTrue(any('待复核 1 组' in msg for msg in self.logs))
+        doc = self.document()
+        table = doc.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = '某某市教育局'
+        table.cell(1, 0).text = '2026年11月14日'
+        table.cell(0, 0).paragraphs[0].paragraph_format.space_before = Pt(18)
+        out = self.format(doc, enable_table_formatting=True)
+        self.assertEqual(out.tables[0].cell(0, 0).paragraphs[0].paragraph_format.space_before, Pt(18))
+        self.assertTrue(any('表格内疑似落款' in msg for msg in self.logs))
+
+    def test_dynamic_date_without_cached_result(self):
+        doc = self.document()
+        doc.paragraphs[-1].clear()
+        field = OxmlElement('w:fldSimple')
+        field.set(qn('w:instr'), ' DATE ')
+        doc.paragraphs[-1]._p.append(field)
+        doc.paragraphs[-2].paragraph_format.space_before = Pt(14)
+        out = self.format(doc, signature_normalize_date=True)
+        self.assertEqual(out.paragraphs[-2].paragraph_format.space_before, Pt(14))
+        self.assertEqual(out.paragraphs[-1]._p.xpath('./w:fldSimple/@w:instr'), [' DATE '])
+
+    def test_static_date_before_page_break(self):
+        from docx.enum.text import WD_BREAK
+        doc = self.document('　 某市财政局　', ' 2 0 2 4 年 02 月 29 日　')
+        doc.paragraphs[-1].runs[0].add_break(WD_BREAK.PAGE)
+        for normalize in (False, True):
+            out = self.format(doc, signature_normalize_date=normalize)
+            self.assertEqual(out.paragraphs[-2].text, '某市财政局')
+            self.assertEqual(out.paragraphs[-1].text.strip(), '2024年2月29日' if normalize else '2 0 2 4 年 02 月 29 日')
+            self.assertEqual(out.paragraphs[-1]._p.xpath('.//w:br/@w:type'), ['page'])
 
 
 class SignatureLayoutTests(SignatureCase):
-    def test_disabled_uses_existing_format_flow(self):
-        result = self.format(self.document(), enable_signature_formatting=False)
-        self.assertNotEqual(result.paragraphs[-1].paragraph_format.right_indent, Pt(64))
-        self.assertFalse(any('落款识别' in message for message in self.logs))
+    def test_disabled_preserves_paragraph_properties_in_all_modes(self):
+        doc = self.document('  某某市教育局 ', ' 2026年11月14日 ')
+        for p in doc.paragraphs[-2:]:
+            p.paragraph_format.space_before = Pt(19)
+            p.paragraph_format.first_line_indent = Pt(70)
+            p.paragraph_format.keep_with_next = True
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        for mode in ('all', 'preserve', 'smart'):
+            out = self.format(doc, enable_signature_formatting=False, first_line_indent_mode=mode)
+            for old, new in zip(doc.paragraphs[-2:], out.paragraphs[-2:]):
+                self.assertEqual(old._p.xml, new._p.xml)
+        self.assertTrue(any('专项排版未开启' in message for message in self.logs))
 
     def test_sealed_name_is_centered_over_date(self):
         doc = self.document()
@@ -384,11 +478,11 @@ class SignatureLayoutTests(SignatureCase):
             result = self.format(self.document(date_text=text), signature_normalize_date=True)
             self.assertEqual(result.paragraphs[-1].text, '2026年1月2日')
 
-    def test_original_leading_spaces_and_date_text_remain_when_normalization_off(self):
+    def test_trim_positioning_spaces_keep_internal_date_text(self):
         doc = self.document('  某某市教育局', '  2026年 01月 02日')
         result = self.format(doc)
-        self.assertEqual(result.paragraphs[-2].text, '  某某市教育局')
-        self.assertEqual(result.paragraphs[-1].text, '  2026年 01月 02日')
+        self.assertEqual(result.paragraphs[-2].text, '某某市教育局')
+        self.assertEqual(result.paragraphs[-1].text, '2026年 01月 02日')
         self.assertEqual(result.paragraphs[-1].alignment, WD_ALIGN_PARAGRAPH.RIGHT)
 
     def test_hyperlink_and_relationship_survive_date_normalization(self):

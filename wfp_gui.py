@@ -365,7 +365,9 @@ class WordFormatterGUI:
             previous_state = None
 
         try:
-            if is_size and isinstance(widget, ttk.Combobox):
+            if getattr(widget, '_inherit_body', False) and value == 'inherit':
+                widget.set('跟随正文')
+            elif is_size and isinstance(widget, ttk.Combobox):
                 display_val = self.font_size_map_rev.get(value, str(value))
                 widget.set(display_val)
             elif isinstance(widget, ttk.Combobox):
@@ -856,7 +858,7 @@ class WordFormatterGUI:
         title_after_unit = create_choice(title_frame, "间距单位", 'title_after_spacing_unit', {'pt': '磅', 'lines': '行'}, row, 2)
         self.title_after_spacing_widgets = [title_after_value, title_after_unit]
         row += 1
-        headings_help = '• 一级标题: "一、", "二、" ...\n• 二级标题: "（一）", "（二）" ...\n• 三级标题: "1.", "2." ...\n• 四级标题: "(1)", "(2)" ...\n\n注：正文、三级、四级标题共用一套字体字号。'
+        headings_help = '• 一级标题: "一、", "二、" ...\n• 二级标题: "（一）", "（二）" ...\n• 三级标题: "1.", "2." ...\n• 四级标题: "(1)", "(2)" ...\n\n三级标题字体字号可分别跟随正文。同段时只处理首个句号及之前的标题。\n四级标题跟随正文。\n“一是”至“十是”可仅加粗序词，或加粗至句号、分号等边界，超过40字只加粗序词。'
         row = create_section_header(title_frame, "层级标题", headings_help, row)
         create_combo(title_frame, "一级标题字体", 'h1_font', self.font_options['h1'], row, 0, readonly=False)
         create_font_size_combo(title_frame, "一级标题字号", 'h1_size', row, 2)
@@ -864,20 +866,37 @@ class WordFormatterGUI:
         create_combo(title_frame, "二级标题字体", 'h2_font', self.font_options['h2'], row, 0, readonly=False)
         create_font_size_combo(title_frame, "二级标题字号", 'h2_size', row, 2)
         row += 1
+        h3_font = create_combo(title_frame, "三级标题字体", 'h3_font',
+                               ['跟随正文', *self.font_options['body']], row, 0, readonly=False)
+        h3_size = create_font_size_combo(title_frame, "三级标题字号", 'h3_size', row, 2)
+        h3_size.configure(values=['跟随正文', *self.font_size_map])
+        h3_font._inherit_body = h3_size._inherit_body = True
+        row += 1
         create_choice(title_frame, "一级标题加粗", 'h1_bold', BOLD_LABELS, row, 0)
         create_choice(title_frame, "二级标题加粗", 'h2_bold', BOLD_LABELS, row, 2)
+        row += 1
+        create_choice(title_frame, "三级标题加粗", 'h3_bold', BOLD_LABELS, row, 0)
+        create_choice(title_frame, "一是、二是等", 'enumeration_bold_mode',
+                      {'off': '不处理', 'marker': '仅加粗序词', 'lead': '加粗短引领句'}, row, 2)
         row += 1
         attachment_row = row
         row = body_row
 
         row = create_section_header(body_frame, "正文设置", None, row)
-        create_combo(body_frame, "正文/三四级字体", 'body_font', self.font_options['body'], row, 0, readonly=False)
-        create_font_size_combo(body_frame, "正文/三四级字号", 'body_size', row, 2)
+        create_combo(body_frame, "正文/四级字体", 'body_font', self.font_options['body'], row, 0, readonly=False)
+        create_font_size_combo(body_frame, "正文/四级字号", 'body_size', row, 2)
         row += 1
         create_spacing_control(body_frame, "正文行距", 'line_spacing', 'line_spacing_unit', 'line_spacing_multiple', row)
         row += 1
         row = create_section_header(body_frame, "段落缩进", None, row)
         row = create_indent_controls(body_frame, row)
+        mode = create_choice(body_frame, "缩进策略", "first_line_indent_mode",
+                             {"smart": "智能缩进（推荐）", "preserve": "保留原有顶格",
+                              "all": "全部首行缩进"}, row, 0)
+        mode.configure(width=17)
+        ttk.Label(body_frame, text="智能模式保护抬头等特殊段落，正文和小标题按设置缩进。").grid(
+            row=row+1, column=0, columnspan=4, sticky=tk.W, padx=3, pady=1)
+        row += 2
         row += 1
         global_row = row
         row = 0
@@ -963,13 +982,13 @@ class WordFormatterGUI:
         self.attachment_after_spacing_widgets = [attachment_after_value, attachment_after_unit]
         self._update_attachment_state()
         row += 1
-        signature_help = ('• 默认关闭；只识别主文末尾的单一机关署名与完整有效日期，附件正文可另行勾选。\n'
+        signature_help = ('• 默认保护已识别落款的布局。启用后重排主文的单一机关署名和日期，附件可另行勾选。\n'
                           '• 盖章布局：日期右空四字，署名以日期为中心；不盖章布局：根据两行长度调整，右侧至少留二字。\n'
                           '• 不添加、识别或移动印章；联合署名、个人签名、图片、字段及修订等复杂区域不作专项调整。\n'
                           '• 字体、字号、行距沿用正文，加粗保留。原字体缺失时估算宽度并提示，最终位置请在 Office/WPS 检查。\n'
                           '• 按模式处理间距：盖章布局保持原间距；不盖章布局无原有空段时设置30磅段前。已有空段时不追加。\n'
                           '• 自定义“行”是 Word 段落间距单位，与国标一行30磅不同；不插入或删除空段落。\n'
-                          '• 日期规范化默认关闭，开启后仅将确认的静态落款日期转为阿拉伯数字年月日，月日不补零。')
+                          '• 启用排版会清理外侧定位空格。日期规范化默认关闭，开启后仅将确认的静态落款日期转为阿拉伯数字年月日，月日不补零。')
         row = create_section_header(advanced_frame, "落款", signature_help, row)
         ttk.Checkbutton(advanced_frame, text="启用落款格式化", variable=self.enable_signature_var,
                         command=self._update_signature_state).grid(row=row, column=0, columnspan=2,
@@ -1188,7 +1207,9 @@ class WordFormatterGUI:
             if value == '' and key in self.default_params:
                 config[key] = self.default_params[key]
                 continue
-            if "_size" in key and isinstance(widget, ttk.Combobox):
+            if getattr(widget, '_inherit_body', False) and value == '跟随正文':
+                config[key] = 'inherit'
+            elif "_size" in key and isinstance(widget, ttk.Combobox):
                 if value in self.font_size_map:
                     config[key] = self.font_size_map[value]
                 else:
@@ -1358,14 +1379,20 @@ class WordFormatterGUI:
 - 主标题与副标题:
   • 主标题: 识别文档开头的连续【居中】且【字体字号相同】的段落。
   • 副标题: 主标题下方，同样【居中】但【字体字号与主标题不同】的段落。
-  • TXT/MD文件: 会将首个非层级标题的段落视为题目。
+  • TXT/MD文件: 首个非层级标题段落一般作为题目，智能模式会排除开头的主送机关。
+- 首行缩进（默认 2 字符，设为 0 可取消）:
+  • 智能缩进: 主送机关、讲话称谓保留原有顶格或缩进，普通正文和四级小标题按配置缩进。
+  • 保留原有顶格: 沿用原正文规则，TXT、MD 和直接输入的正文仍统一缩进。
+  • 全部首行缩进: 包括抬头在内的普通段落都缩进。三种模式都保护居中、右对齐及特殊列表。
+  • 识别依赖文档结构，请抽查跨段抬头、附件、落款和特殊列表。
 
 - 正文与层级标题:
   • 一级标题: “一、”, “二、” ...
   • 二级标题: “（一）”, “（二）” ...
   • 三级标题: “1.”, “2.” ...
   • 四级标题: “(1)”, “(2)” ...
-  • 注：正文、三级、四级标题默认共用一套字体字号。
+  • 三级标题可单独设置字体、字号、加粗，默认跟随正文。四级标题跟随正文。
+  • 分项加粗: 识别段首或句号、冒号、分号后的“一是”至“十是”，短引领句超过40字仅加粗序词。
 
 - 其他元素:
   • 图/表标题: 自动查找图片或表格【上方或下方】最近的、居中的、以“图”或“表”开头的段落。
@@ -1377,7 +1404,7 @@ class WordFormatterGUI:
 - 加粗控制：题目、副标题、一二级标题、附件标识及表头均可选择【保留原样、加粗、不加粗】。旧配置中的加粗 true/false 分别对应【加粗、保留原样】。
 - 标题后留白：主文与附件分别设置，默认关闭；启用时默认空一行，已有空行不重复添加，空行采用正文行距。也可选择段落间距（磅或行），两种方式不叠加，均只作用于标题及副标题组的末尾。旧配置中的段落间距保持原设置。
 - 落款格式化：默认关闭。仅确认末尾单一机关署名与有效日期，支持盖章公文文字布局和不盖章布局；附件落款、日期文字规范化分别设置，均默认关闭。字体、字号、行距沿用正文；图片、字段、修订和联合署名等复杂区域跳过专项调整。段前间距可按模式处理、保留或自定义，不增删空段；Word的“行”间距单位与国标一行30磅不同。字体缺失时估算宽度并提示，最终位置请在 Office/WPS 检查。
-- 二级标题智能拆分：若二级标题后紧跟正文（如"（一）标题。正文..."），会在同段内为标题和正文应用不同格式，并保留超链接、图片、域及书签等对象。
+- 二、三级标题智能拆分：若二级或三级标题后紧跟正文（如"（一）标题。正文..."），会在同段内为标题和正文应用不同格式，并保留超链接、图片、域及书签等对象。
 - 豁免内容：图片、嵌入对象等内容会自动跳过格式化；表格仅在勾选“启用表格自动调整”后处理。
 - 参数自定义：所有核心参数均可在界面调整。配置方案可【保存】和【加载】。
 - 配置界面：右侧分为“页面与正文”“标题与附件”“表格与图表”，底部按钮保存和加载全部标签页的配置。
@@ -1438,8 +1465,8 @@ class WordFormatterGUI:
             if not output_dir:
                 return
         elif active_tab_index == 1:
-            text_content = self.direct_text_input.get('1.0', tk.END).strip()
-            if not text_content:
+            text_content = self.direct_text_input.get('1.0', tk.END).strip('\r\n')
+            if not text_content.strip():
                 messagebox.showwarning("警告", "文本框内容为空！", parent=self.master)
                 return
             output_path = filedialog.asksaveasfilename(

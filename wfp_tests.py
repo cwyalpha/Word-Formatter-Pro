@@ -736,6 +736,7 @@ class EndToEndFormatTests(unittest.TestCase):
                     self.assertTrue(any(text.strip() for text in texts), f"empty output for {source.suffix}")
                 finally:
                     processor._cleanup_temp_files()
+                    processor.quit_com_app()
 
 
 def main(argv=None):
@@ -749,7 +750,9 @@ def main(argv=None):
     import wfp_signature_tests
     import wfp_safety_tests
     import wfp_title_after_tests
-    for module in (wfp_numbering_tests, wfp_numbering_integration_tests, wfp_attachment_tests, wfp_signature_tests, wfp_safety_tests, wfp_title_after_tests):
+    import wfp_indent_tests
+    import wfp_style_tests
+    for module in (wfp_numbering_tests, wfp_numbering_integration_tests, wfp_attachment_tests, wfp_signature_tests, wfp_safety_tests, wfp_title_after_tests, wfp_indent_tests, wfp_style_tests):
         suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)

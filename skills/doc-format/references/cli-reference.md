@@ -14,6 +14,18 @@ python scripts/wfp_cli.py <子命令> [参数]
 python scripts/wfp_cli.py format [输入路径...] [-i <输入路径>] [-o <输出路径>] [配置参数] [其他参数]
 ```
 
+下面的命令设置三级标题为 16 磅黑体并加粗，正文只加粗“一是”“二是”等序词。
+
+```bash
+python scripts/wfp_cli.py format input.docx -o result.docx --set h3_font=黑体 --set h3_size=16 --set h3_bold=bold --set enumeration_bold_mode=marker
+```
+
+用户明确需要不盖章排法时，可启用落款专项排版并查看判定日志。
+
+```bash
+python scripts/wfp_cli.py format input.docx -o result.docx --set enable_signature_formatting=true --set signature_layout=unsealed -v
+```
+
 查看配置：
 
 ```bash

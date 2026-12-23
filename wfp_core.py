@@ -31,6 +31,8 @@ from docx.shared import Pt, Cm, RGBColor
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
+from wfp_indent import IndentPlan, address_line, alignment, leading_address
+from wfp_signature import SignatureFormatter, parse_signature_date, signature_line
 from wfp_process import converter_profile_uri, extended_path, remove_owned_temp_dir, run_isolated
 
 
@@ -81,28 +83,32 @@ RE_MD_EMPHASIS_ASTERISK = re.compile(r'(?<!\\)\*([^\s*][^*]*?)(?<!\\)\*')
 RE_CURRENCY_PREFIX = re.compile(r'^[¥￥$]')
 RE_CURRENCY_SUFFIX = re.compile(r'(元|万元|亿元)$')
 RE_NUMERIC_TABLE_TEXT = re.compile(r'^[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?$')
-CHINESE_NUM_PATTERN = r'[一二三四五六七八九十百千万零]+'
-RE_TITLE_H1 = re.compile(r'^' + CHINESE_NUM_PATTERN + r'\s*、')
-RE_TITLE_H2 = re.compile(r'^[（\(]' + CHINESE_NUM_PATTERN + r'[）\)]')
 RE_HEADING_H1 = re.compile(r'^[一二三四五六七八九十百千万零]+\s*、')
 RE_HEADING_H2 = re.compile(r'^[（\(][一二三四五六七八九十百千万零]+[）\)]')
-RE_HEADING_H3 = re.compile(r'^\d+\s*[\.．]')
+# Numeric continuations normally mean decimals, dates or nested numbering.
+# A year with 年/年度 is also a common first word of an actual numbered item.
+RE_HEADING_H3 = re.compile(
+    r'^(?!.*(?:\t|…{2,}|[.．]{3,})\s*[-—]?\s*\d+\s*[-—]?\s*$)'
+    r'\d+[ \u3000]*[.．](?=[ \t\u3000]*(?:[^\d\s]|(?:19|20)\d{2}年))')
+RE_ENUMERATION = re.compile(r'(?:^|(?<=[。；;：:！？!?\n]))\s*([一二三四五六七八九十]是)')
 RE_HEADING_H4 = re.compile(r'^[（\(]\d+[）\)]')
 RE_ATTACHMENT = re.compile(r'^附件\s*(\d+|[一二三四五六七八九十百千万零]+)?\s*[:：]?$')
 RE_H2_INLINE_TITLE = re.compile(r'^[（\(](.+?)[）\)](.*)', re.DOTALL)
 RE_ATTACHMENT_LINE = re.compile(
-    r'^附件(?:[ \t\u3000]*(?P<number>\d+|[一二三四五六七八九十百千万零〇两]+))?'
+    r'^附[ \t\u3000]*件(?:[ \t\u3000]*(?P<number>\d+|[一二三四五六七八九十百千万零〇两]+))?'
     r'(?P<separator>[ \t\u3000]*[:：][ \t\u3000]*|[ \t\u3000]+)?(?P<title>.*)$', re.DOTALL
 )
 RE_ATTACHMENT_LIST_ITEM = re.compile(
-    r'^(?:(?P<arabic>\d+)[.．、]|[（(](?P<arabic_paren>\d+)[）)]|'
+    r'^(?:(?P<arabic>\d+)[ \u3000]*[.．、]|[（(](?P<arabic_paren>\d+)[）)]|'
     r'(?P<chinese>[一二三四五六七八九十]+)[、.．]|[（(](?P<chinese_paren>[一二三四五六七八九十]+)[）)])\s*\S'
 )
 
-BOLD_KEYS = ('title_bold', 'subtitle_bold', 'h1_bold', 'h2_bold',
+BOLD_KEYS = ('title_bold', 'subtitle_bold', 'h1_bold', 'h2_bold', 'h3_bold',
              'attachment_bold', 'table_header_bold')
 LEGACY_FORMAT_KEYS = ('table_smart_align', 'table_unified_borders')
 FORMAT_CHOICES = {
+    'enumeration_bold_mode': ('off', 'marker', 'lead'),
+    'first_line_indent_mode': ('smart', 'preserve', 'all'),
     **{key: ('preserve', 'bold', 'normal') for key in BOLD_KEYS},
     'table_alignment': ('preserve', 'left', 'center', 'right'),
     'table_cell_alignment': ('preserve', 'smart', 'left', 'center', 'right'),
@@ -118,6 +124,19 @@ FORMAT_CHOICES = {
 def normalize_format_options(config):
     """Migrate legacy switches before merging defaults; never mutate the caller."""
     result = dict(config)
+    for key in ('h3_font', 'h3_size'):
+        if result.get(key) in ('', None):
+            result.pop(key, None)
+    if not isinstance(result.get('h3_font', 'inherit'), str):
+        raise ValueError('h3_font 必须为字体名称或 inherit')
+    if result.get('h3_size', 'inherit') != 'inherit':
+        try:
+            size = float(result['h3_size'])
+        except (ValueError, TypeError, OverflowError):
+            size = 0
+        if isinstance(result['h3_size'], bool) or not 0.5 <= size <= 1638:
+            raise ValueError('h3_size 必须为 0.5 至 1638 磅或 inherit')
+        result['h3_size'] = size
     for scope in ('title', 'attachment_title'):
         blank_key = 'enable_' + scope + '_after_blank_line'
         if blank_key in result:
@@ -150,7 +169,7 @@ def normalize_format_options(config):
             result.pop(key, None)
         elif value not in choices:
             raise ValueError(f"无效配置 {key}={value!r}，可选值：{', '.join(choices)}")
-    for key in ('title_after_spacing', 'attachment_title_after_spacing', 'signature_before_spacing'):
+    for key in ('first_line_indent_chars', 'title_after_spacing', 'attachment_title_after_spacing', 'signature_before_spacing'):
         if key in result and result[key] not in (None, ''):
             try:
                 value = float(result[key])
@@ -912,6 +931,14 @@ class WordProcessor:
         with open(path, 'r', encoding='utf-8', errors='ignore') as f:
             return f.read()
 
+    def _text_input_line(self, line):
+        # Preserve manual padding until the smart scan can check the address position.
+        if (self.config.get('first_line_indent_mode', 'smart') == 'smart'
+                and line[:1].isspace() and line.rstrip().endswith(('：', ':', '、', '，', ',', '；', ';'))
+                and address_line(re.sub(r'\s+', '', line))):
+            return line.rstrip()
+        return line.strip()
+
     def convert_to_docx(self, input_path):
         file_ext = os.path.splitext(input_path)[1].lower()
         is_from_txt = (file_ext in ('.txt', '.md'))
@@ -933,7 +960,7 @@ class WordProcessor:
             self._log_blank_line_mode("TXT")
             doc = Document()
             for line in text_content.split('\n'):
-                doc.add_paragraph(line.strip())
+                doc.add_paragraph(self._text_input_line(line))
             doc.save(temp_docx_path)
             self._log("TXT转换完成。")
             return temp_docx_path, is_from_txt
@@ -945,7 +972,7 @@ class WordProcessor:
             self._log_blank_line_mode("Markdown 文本")
             doc = Document()
             for line in cleaned_text.split('\n'):
-                doc.add_paragraph(line.strip())
+                doc.add_paragraph(self._text_input_line(line))
             doc.save(temp_docx_path)
             self._log("Markdown 转换完成。")
             return temp_docx_path, is_from_txt
@@ -1166,19 +1193,77 @@ class WordProcessor:
                 return
             consumed += length
 
-    def _format_inline_heading(self, para, title_len, apply_color):
+    def _format_inline_heading(self, para, title_len, apply_color, prefix='h2'):
+        font = self.config.get(prefix + '_font', 'inherit')
+        size = self.config.get(prefix + '_size', 'inherit')
+        body_font, body_size = self.config['body_font'], self.config['body_size']
         self._split_runs_at(para, title_len)
         consumed = 0
         for run in self._iter_inline_runs(para):
             length = len(self._inline_run_text(run))
             if length:
                 is_title = consumed < title_len
-                prefix = 'h2' if is_title else 'body'
-                self._set_run_font(run, self.config[prefix + '_font'],
-                                   self.config[prefix + '_size'], set_color=apply_color)
+                self._set_run_font(run, font if is_title and font != 'inherit' else body_font,
+                                   size if is_title and size != 'inherit' else body_size, set_color=apply_color)
                 if is_title:
-                    self._set_run_bold(run, self.config.get('h2_bold', 'preserve'))
+                    self._set_run_bold(run, self.config.get(prefix + '_bold', 'preserve'))
             consumed += length
+
+    def _format_h3(self, para, apply_color):
+        text = self._paragraph_text(para)
+        end = text.find('。') + 1 or len(text)
+        if (self.config.get('h3_font', 'inherit') == self.config.get('h3_size', 'inherit') == 'inherit'
+                and self.config.get('h3_bold', 'preserve') == 'preserve'):
+            self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
+        else:
+            self._format_inline_heading(para, end, apply_color, 'h3')
+        return end
+
+    def _bold_enumerations(self, para, start=0):
+        mode = self.config.get('enumeration_bold_mode', 'off')
+        if mode == 'off':
+            return
+        text = self._paragraph_text(para)
+        markers = list(RE_ENUMERATION.finditer(text, start))
+        if not markers:
+            return
+        # Avoid editing field results, revisions and complex objects.
+        if para._p.xpath('.//w:fldChar | .//w:fldSimple | .//w:instrText | .//w:ins | .//w:del | '
+                         './/w:moveFrom | .//w:moveTo | .//w:sdt | .//w:object | .//w:drawing | '
+                         './/w:pict | .//m:oMath | .//w:sym | .//w:footnoteReference | .//w:endnoteReference'):
+            self._log('分项加粗：段落含域、修订或特殊对象，保留原样。')
+            return
+        ranges = []
+        for i, marker in enumerate(markers):
+            begin, end = marker.span(1)
+            if mode == 'lead':
+                stop = markers[i+1].start(1) if i+1 < len(markers) else len(text)
+                terminator = re.search(r'[。；;]', text[end:stop])
+                stop = end + terminator.end() if terminator else stop
+                if len(re.sub(r'\s', '', text[begin:stop].rstrip('。；;'))) <= 40:
+                    end = stop
+            ranges.append((begin, end))
+        # Split each original run from right to left. Preserve untouched run properties.
+        boundaries = sorted({n for span in ranges for n in span})
+        pos = idx = 0
+        for run in list(self._iter_inline_runs(para)):
+            end = pos + len(self._inline_run_text(run))
+            cuts = []
+            while idx < len(boundaries) and boundaries[idx] < end:
+                if pos < boundaries[idx]:
+                    cuts.append(boundaries[idx] - pos)
+                idx += 1
+            for cut in reversed(cuts):
+                self._split_inline_run(run, cut)
+            pos = end
+        pos = idx = 0
+        for run in self._iter_inline_runs(para):
+            length = len(self._inline_run_text(run))
+            while idx < len(ranges) and pos >= ranges[idx][1]:
+                idx += 1
+            if length and idx < len(ranges) and pos >= ranges[idx][0]:
+                self._set_run_bold(run, 'bold')
+            pos += length
 
     def _normalize_heading_brackets(self, para):
         text = self._paragraph_text(para)
@@ -1205,27 +1290,7 @@ class WordProcessor:
                 return font_name, font_size
         return None, None
 
-    @staticmethod
-    def _get_paragraph_alignment(para):
-        try:
-            return para.alignment
-        except ValueError:
-            p_pr = para._p.pPr
-            jc = p_pr.jc if p_pr is not None else None
-            raw_value = jc.get(qn("w:val")) if jc is not None else None
-            return {
-                "start": WD_ALIGN_PARAGRAPH.LEFT,
-                "left": WD_ALIGN_PARAGRAPH.LEFT,
-                "end": WD_ALIGN_PARAGRAPH.RIGHT,
-                "right": WD_ALIGN_PARAGRAPH.RIGHT,
-                "center": WD_ALIGN_PARAGRAPH.CENTER,
-                "both": WD_ALIGN_PARAGRAPH.JUSTIFY,
-                "distribute": WD_ALIGN_PARAGRAPH.JUSTIFY,
-                "mediumKashida": WD_ALIGN_PARAGRAPH.JUSTIFY,
-                "highKashida": WD_ALIGN_PARAGRAPH.JUSTIFY,
-                "lowKashida": WD_ALIGN_PARAGRAPH.JUSTIFY,
-                "thaiDistribute": WD_ALIGN_PARAGRAPH.JUSTIFY,
-            }.get(raw_value)
+    _get_paragraph_alignment = staticmethod(alignment)
 
     def _strip_leading_whitespace(self, para):
         # Editing Run.text replaces every child, including fields and drawings.
@@ -1314,8 +1379,8 @@ class WordProcessor:
         ind = para._p.get_or_add_pPr().get_or_add_ind()
         ind.attrib.pop(qn('w:left'), None)
         ind.attrib.pop(qn('w:right'), None)
-        ind.attrib.pop(qn('w:leftChars'), None)
-        ind.attrib.pop(qn('w:rightChars'), None)
+        for key in ('leftChars', 'rightChars', 'start', 'end', 'startChars', 'endChars'):
+            ind.attrib.pop(qn('w:' + key), None)
         ind.attrib.pop(qn('w:hanging'), None)
         ind.attrib.pop(qn('w:hangingChars'), None)
         ind.attrib.pop(qn('w:firstLine'), None)
@@ -1331,8 +1396,9 @@ class WordProcessor:
             pf.right_indent = Cm(self._config_float(self.config, 'right_indent_cm', 0.0))
 
         first_line_chars = self._config_float(self.config, 'first_line_indent_chars', 2.0)
-        if first_line_chars > 0:
-            ind.set(qn("w:firstLineChars"), self._chars_to_word_value(first_line_chars))
+        ind.set(qn("w:firstLineChars"), self._chars_to_word_value(first_line_chars))
+        if first_line_chars == 0:
+            ind.set(qn("w:firstLine"), "0")
 
         para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
@@ -1582,12 +1648,12 @@ class WordProcessor:
                 cls._set_run_bold(run, mode)
             consumed += run_len
 
-    def _format_tables(self, doc, apply_color=True):
+    def _format_tables(self, doc, apply_color=True, protected=()):
         if not self.config.get('enable_table_formatting', False):
             self._log("表格自动调整未启用，跳过表格内容格式化。")
             return
 
-        tables = list(doc.tables)
+        tables = [t for t in doc.tables if t._tbl not in protected]
         if not tables:
             self._log("未发现表格，跳过表格内容格式化。")
             return
@@ -1831,6 +1897,16 @@ class WordProcessor:
             document_start = all(self._attachment_blank(block) for block in blocks[:index])
             strong_body = page_start or centered or centered_title
             explicit_list = not info['number'] and (RE_ATTACHMENT_LIST_ITEM.match(info['title']) or next_item)
+            # A page break alone does not turn an attachment description just
+            # above a signatory/date pair into an attachment title.
+            if strong_body and not info['number'] and info['colon'] and info['title'] and next_para is not None:
+                signer = SignatureFormatter(self)
+                after = neighbor(following, 1)
+                if signer.organization(next_para) and after is not None and isinstance(blocks[after], Paragraph):
+                    date = re.sub(r'\s+', '', self._paragraph_text(blocks[after]))
+                    explicit_list = explicit_list or bool(parse_signature_date(date))
+                else:
+                    explicit_list = explicit_list or signature_line(next_text)
             if explicit_list:
                 kind = 'list'
             elif strong_body:
@@ -1975,7 +2051,24 @@ class WordProcessor:
         self._reset_pagination_properties(para)
         para.paragraph_format.page_break_before = original_page_break
 
-    def _format_attachment_body(self, doc, blocks, index, info, roles, processed, apply_color, is_from_txt):
+    def _attachment_titles(self, doc, blocks, index, info, roles, is_from_txt):
+        inline_title = bool(info['title'] and info.get('title_element') is None)
+        end = next((j for j in range(index + 1, len(blocks))
+                    if isinstance(blocks[j], Paragraph) and blocks[j]._p in roles), len(blocks))
+        first = index + 1
+        while first < end and self._attachment_blank(blocks[first]):
+            first += 1
+        titles, subtitles = [], []
+        if not inline_title and first < end and isinstance(blocks[first], Paragraph):
+            candidate = blocks[first]
+            text = self._paragraph_text(candidate).strip()
+            is_heading = self._is_level_heading(text)
+            safe_title = info.get('title_element') is candidate._p or not (self._has_drawing_or_pict(candidate) or self._has_embedded_object(candidate))
+            if text and not is_heading and safe_title and (is_from_txt or self._get_paragraph_alignment(candidate) == WD_ALIGN_PARAGRAPH.CENTER):
+                titles, subtitles = self._find_title_and_subtitle_paragraphs(doc, is_from_txt, first, end)
+        return titles, subtitles
+
+    def _format_attachment_body(self, blocks, index, info, processed, apply_color):
         para = blocks[index]
         self._log(f"附件正文标识：{self._paragraph_text(para).strip()[:40]}")
         inline_title = bool(info['title'] and info.get('title_element') is None)
@@ -1997,19 +2090,7 @@ class WordProcessor:
         self._reset_pagination_properties(para)
         para.paragraph_format.page_break_before = bool(original_page_break or not preceding_page_break)
         self._format_heading(para, 1)
-        end = next((j for j in range(index + 1, len(blocks))
-                    if isinstance(blocks[j], Paragraph) and blocks[j]._p in roles), len(blocks))
-        first = index + 1
-        while first < end and self._attachment_blank(blocks[first]):
-            first += 1
-        titles, subtitles = [], []
-        if not inline_title and first < end and isinstance(blocks[first], Paragraph):
-            candidate = blocks[first]
-            text = self._paragraph_text(candidate).strip()
-            is_heading = any(pattern.match(text) for pattern in (RE_HEADING_H1, RE_HEADING_H2, RE_HEADING_H3, RE_HEADING_H4))
-            safe_title = info.get('title_element') is candidate._p or not (self._has_drawing_or_pict(candidate) or self._has_embedded_object(candidate))
-            if text and not is_heading and safe_title and (is_from_txt or self._get_paragraph_alignment(candidate) == WD_ALIGN_PARAGRAPH.CENTER):
-                titles, subtitles = self._find_title_and_subtitle_paragraphs(doc, is_from_txt, first, end)
+        titles, subtitles = info['title_groups']
         for j in titles:
             self._format_title_paragraph(blocks[j], apply_color, attachment=True)
         for j in subtitles:
@@ -2020,6 +2101,11 @@ class WordProcessor:
             self._apply_title_after_spacing(blocks[group[-1]], attachment=True)
         elif inline_title:
             self._apply_title_after_spacing(para, attachment=True)
+
+    @staticmethod
+    def _is_level_heading(text):
+        return any(pattern.match(text.lstrip()) for pattern in
+                   (RE_HEADING_H1, RE_HEADING_H2, RE_HEADING_H3, RE_HEADING_H4))
 
     def _find_title_and_subtitle_paragraphs(self, doc, is_from_txt, start_index=0, end_index=None):
         """
@@ -2037,11 +2123,18 @@ class WordProcessor:
         
         if is_from_txt:
             self._log("文档源自 TXT，采用智能规则查找题目...")
+            detect_opening = self.config.get('first_line_indent_mode', 'smart') != 'preserve'
+            if detect_opening and leading_address(self, all_blocks[start_index:]):
+                self._log("首行识别为抬头，跳过题目识别。")
+                return [], []
             for idx in range(start_index, len(all_blocks)):
                 block = all_blocks[idx]
                 if isinstance(block, Paragraph) and self._paragraph_text(block).strip():
                     text_to_check = self._paragraph_text(block).strip()
-                    if RE_TITLE_H1.match(text_to_check) or RE_TITLE_H2.match(text_to_check):
+                    if detect_opening and text_to_check.endswith(('。', '！', '？', '；', '：', ':', '!', '?')):
+                        self._log("首行是正文语句，跳过题目识别。")
+                        return [], []
+                    if self._is_level_heading(text_to_check):
                         self._log(f"  > 首个非空行 (块 {idx + 1}) 符合标题格式，认定本文档无独立题目。")
                         return [], []
                     else:
@@ -2056,8 +2149,8 @@ class WordProcessor:
                     continue
                 para = block
                 text_to_check = self._paragraph_text(para).lstrip()
-                if RE_TITLE_H1.match(text_to_check) or RE_TITLE_H2.match(text_to_check):
-                    self._log("  > 发现一级/二级标题，在此之前未找到居中题目。")
+                if self._is_level_heading(text_to_check):
+                    self._log("  > 发现层级标题，在此之前未找到居中题目。")
                     return [], []
                 if self._get_paragraph_alignment(para) == WD_ALIGN_PARAGRAPH.CENTER:
                     self._log(f"  > 在块 {idx + 1} 发现潜在题目首行。")
@@ -2084,9 +2177,9 @@ class WordProcessor:
             para = block
             text = self._paragraph_text(para).strip()
             
-            # 遇到空行，停止标题识别
-            if not text:
-                self._log(f"  > 在块 {idx + 1} 遇到空行，标题识别结束。")
+            # 居中的编号段落仍需单独格式化为层级标题。
+            if not text or self._is_level_heading(text):
+                self._log(f"  > 在块 {idx + 1} 遇到空行或层级标题，题目识别结束。")
                 break
             
             # 检查是否居中
@@ -2128,7 +2221,7 @@ class WordProcessor:
                 text = self._paragraph_text(para).strip()
                 
                 # 副标题必须居中
-                if text and self._get_paragraph_alignment(para) == WD_ALIGN_PARAGRAPH.CENTER:
+                if text and not self._is_level_heading(text) and self._get_paragraph_alignment(para) == WD_ALIGN_PARAGRAPH.CENTER:
                     # 检查字体字号是否与标题不同
                     para_font, para_size = self._get_paragraph_font_info(para)
                     if para_font != title_font or para_size != title_size:
@@ -2147,9 +2240,8 @@ class WordProcessor:
                             para = block
                             text = self._paragraph_text(para).strip()
                             
-                            # 遇到空行，停止副标题识别
-                            if not text:
-                                self._log(f"  > 在块 {idx + 1} 遇到空行，副标题识别结束。")
+                            if not text or self._is_level_heading(text):
+                                self._log(f"  > 在块 {idx + 1} 遇到空行或层级标题，副标题识别结束。")
                                 break
                             
                             # 检查是否居中
@@ -2182,10 +2274,7 @@ class WordProcessor:
         
         all_blocks = list(self._iter_block_items(doc))
         processed_indices = set()
-        attachment_roles = {}
-        signature_enabled = self.config.get('enable_signature_formatting', False)
-        if self.config.get('enable_attachment_formatting', False) or signature_enabled:
-            attachment_roles = self._classify_attachments(all_blocks, is_from_txt)
+        attachment_roles = self._classify_attachments(all_blocks, is_from_txt)
         if self.config.get('enable_attachment_formatting', False):
             for block in all_blocks:
                 info = attachment_roles.get(block._p) if isinstance(block, Paragraph) else None
@@ -2226,18 +2315,28 @@ class WordProcessor:
 
         # 查找主标题和副标题
         main_end = next((i for i, p in enumerate(all_blocks)
-                         if self.config.get('enable_attachment_formatting', False)
-                         and isinstance(p, Paragraph) and p._p in attachment_roles), None)
+                         if isinstance(p, Paragraph) and p._p in attachment_roles), None)
         title_indices, subtitle_indices = self._find_title_and_subtitle_paragraphs(doc, is_from_txt, end_index=main_end)
-        signature_formatter, signature_roles = None, {}
-        if signature_enabled:
-            from wfp_signature import SignatureFormatter
-            signature_formatter = SignatureFormatter(self)
-            excluded = {all_blocks[i]._p for i in set(title_indices + subtitle_indices) | processed_indices
-                        if isinstance(all_blocks[i], Paragraph)}
-            signature_roles = signature_formatter.classify(all_blocks, attachment_roles, excluded)
-            self._log('落款识别完成，确认 {} 组；未确认的段落沿用现有排版。'.format(len(signature_roles) // 2))
-        
+        signature_formatter = SignatureFormatter(self)
+        excluded = {all_blocks[i]._p for i in processed_indices if isinstance(all_blocks[i], Paragraph)}
+        signature_roles = signature_formatter.classify(all_blocks, attachment_roles, excluded)
+        self._log('落款识别完成，确认 {} 组可排版。'.format(len(signature_roles) // 2))
+        protected = signature_formatter.protected
+        title_indices = [i for i in title_indices if all_blocks[i]._p not in protected]
+        subtitle_indices = [i for i in subtitle_indices if all_blocks[i]._p not in protected]
+        title_positions = set(title_indices + subtitle_indices)
+        if self.config.get('enable_attachment_formatting', False):
+            for i, block in enumerate(all_blocks):
+                info = attachment_roles.get(block._p) if isinstance(block, Paragraph) else None
+                if info and info['kind'] == 'body':
+                    groups = self._attachment_titles(doc, all_blocks, i, info, attachment_roles, is_from_txt)
+                    groups = tuple([j for j in group if all_blocks[j]._p not in protected] for group in groups)
+                    info['title_groups'] = groups
+                    title_positions.update(groups[0] + groups[1])
+        indents = IndentPlan(self, all_blocks, attachment_roles, title_positions, is_from_txt)
+        if indents.mode == 'smart':
+            indents.roles.update(dict.fromkeys(signature_formatter.imprints, '版记续行'))
+
         # 将标题和副标题索引加入已处理集合
         for idx in title_indices:
             processed_indices.add(idx)
@@ -2325,7 +2424,7 @@ class WordProcessor:
                 self._log(f"块 {current_block_num}: 表格 - 跳过"); block_idx += 1; continue
             
             para = block
-            if para._p in signature_roles:
+            if para._p in protected:
                 # Retain original paragraph properties until the signature pass, after page setup.
                 block_idx += 1
                 continue
@@ -2335,10 +2434,10 @@ class WordProcessor:
             attachment = attachment_roles.get(para._p) if self.config.get('enable_attachment_formatting', False) else None
             if attachment is not None:
                 if attachment['kind'] == 'body':
-                    self._format_attachment_body(doc, all_blocks, block_idx, attachment, attachment_roles,
-                                                 processed_indices, apply_color, is_from_txt)
+                    self._format_attachment_body(all_blocks, block_idx, attachment, processed_indices, apply_color)
                 else:
                     self._format_attachment_list(para, attachment, apply_color)
+                    indents.apply(para, current_block_num, list_head=attachment['kind'] == 'list')
                 block_idx += 1
                 continue
             
@@ -2365,7 +2464,7 @@ class WordProcessor:
                         self._apply_bold_to_runs(para, self.config.get('h2_bold', 'preserve'))
                 elif RE_HEADING_H3.match(text_to_check):
                     self._log(f"  > 文字识别为三级标题: \"{para_text_preview}...\"")
-                    self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
+                    self._format_h3(para, apply_color)
                 elif RE_HEADING_H4.match(text_to_check):
                     self._log(f"  > 文字识别为四级标题: \"{para_text_preview}...\"")
                     self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
@@ -2378,8 +2477,11 @@ class WordProcessor:
 
             original_text = self._paragraph_text(para)
             text_to_check = original_text.lstrip()
-            text_to_check_stripped = original_text.strip()
-            leading_space_count = len(original_text) - len(text_to_check)
+            layout = indents.layouts.get(para._p)
+            ordinary = para._p not in attachment_roles and not (layout and (layout.toc or layout.numbered))
+            heading = ordinary and self._is_level_heading(text_to_check)
+            body_start = None
+            indents.apply(para, current_block_num, heading)
             para_text_preview = text_to_check[:30].replace("\n", " ")
             
             spacing = para._p.get_or_add_pPr().get_or_add_spacing()
@@ -2393,18 +2495,14 @@ class WordProcessor:
                 28,
             )
 
-            if RE_HEADING_H1.match(text_to_check):
+            if heading and RE_HEADING_H1.match(text_to_check):
                 self._log(f"段落 {current_block_num}: 一级标题 - \"{para_text_preview}...\"")
-                self._strip_leading_whitespace(para)
                 self._format_heading(para, 1)
                 self._apply_font_to_runs(para, self.config['h1_font'], self.config['h1_size'], set_color=apply_color)
                 self._apply_bold_to_runs(para, self.config.get('h1_bold', False))
-                self._apply_text_indent_and_align(para)
-                self._reset_pagination_properties(para)
 
-            elif RE_HEADING_H2.match(text_to_check):
+            elif heading and RE_HEADING_H2.match(text_to_check):
                 self._log(f"段落 {current_block_num}: 二级标题 - \"{para_text_preview}...\"")
-                self._strip_leading_whitespace(para)
                 
                 parts = self._paragraph_text(para).split('。', 1)
                 
@@ -2413,9 +2511,8 @@ class WordProcessor:
                     title_len = len(parts[0]) + 1
                     
                     self._format_inline_heading(para, title_len, apply_color)
+                    body_start = title_len
                     self._format_heading(para, 2)
-                    self._apply_text_indent_and_align(para)
-                    self._reset_pagination_properties(para)
 
                 else:
                     match = RE_H2_INLINE_TITLE.match(text_to_check)
@@ -2425,62 +2522,39 @@ class WordProcessor:
                     self._format_heading(para, 2)
                     self._apply_font_to_runs(para, self.config['h2_font'], self.config['h2_size'], set_color=apply_color)
                     self._apply_bold_to_runs(para, self.config.get('h2_bold', False))
-                    self._apply_text_indent_and_align(para)
-                    self._reset_pagination_properties(para)
                     
-            elif RE_HEADING_H3.match(text_to_check):
+            elif heading and RE_HEADING_H3.match(text_to_check):
                 self._log(f"段落 {current_block_num}: 三级标题 - \"{para_text_preview}...\"")
-                self._strip_leading_whitespace(para)
                 self._format_heading(para, 3)
-                self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                self._apply_text_indent_and_align(para)
-                self._reset_pagination_properties(para)
+                body_start = self._format_h3(para, apply_color)
                 
-            elif RE_HEADING_H4.match(text_to_check):
+            elif heading and RE_HEADING_H4.match(text_to_check):
                 self._log(f"段落 {current_block_num}: 四级标题 - \"{para_text_preview}...\"")
-                self._strip_leading_whitespace(para)
                 self._format_heading(para, 4)
                 self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                self._apply_text_indent_and_align(para)
-                self._reset_pagination_properties(para)
                 
-            elif not is_from_txt:
-                para_alignment = self._get_paragraph_alignment(para)
-                if para_alignment in [WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT]:
-                    align_text = "居中" if para_alignment == WD_ALIGN_PARAGRAPH.CENTER else "右对齐"
-                    self._log(f"段落 {current_block_num}: {align_text}正文 - 保留原对齐")
-                    self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                    self._reset_pagination_properties(para)
-                elif leading_space_count > 5:
-                    self._log(f"段落 {current_block_num}: 正文 (保留前导空格) - \"{para_text_preview}...\"")
-                    self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                    para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                    self._reset_pagination_properties(para)
-                elif (para.paragraph_format.first_line_indent is None or para.paragraph_format.first_line_indent.pt == 0) and leading_space_count == 0:
-                    self._log(f"段落 {current_block_num}: 正文 (保留0缩进) - \"{para_text_preview}...\"")
-                    self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                    para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                    self._reset_pagination_properties(para)
-                else:
-                    self._log(f"段落 {current_block_num}: 正文 (应用标准缩进) - \"{para_text_preview}...\"")
-                    self._strip_leading_whitespace(para)
-                    self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                    self._apply_text_indent_and_align(para)
-                    self._reset_pagination_properties(para)
             else:
-                self._log(f"段落 {current_block_num}: 正文 (源自TXT，强制缩进) - \"{para_text_preview}...\"")
-                self._strip_leading_whitespace(para)
                 self._apply_font_to_runs(para, self.config['body_font'], self.config['body_size'], set_color=apply_color)
-                self._apply_text_indent_and_align(para)
+                if ordinary and para._p not in indents.roles:
+                    body_start = 0
+            if body_start is not None:
+                self._bold_enumerations(para, body_start)
+            if para._p not in attachment_roles:
                 self._reset_pagination_properties(para)
-            
             block_idx += 1
         
-        self._format_tables(doc, apply_color=apply_color)
+        self._format_tables(doc, apply_color=apply_color, protected=signature_formatter.tables)
         self._apply_page_setup(doc, is_from_txt=is_from_txt)
+        formatted = 0
         for role in signature_roles.values():
             if role['kind'] == 'unit':
-                signature_formatter.format(doc, role['info'], apply_color)
+                if signature_formatter.format(doc, role['info'], apply_color):
+                    formatted += 1
+                else:
+                    signature_formatter.review += 1
+        self._log(f'落款汇总：仅保护 {signature_formatter.kept} 组，已排版 {formatted} 组，'
+                  f'待复核 {signature_formatter.review} 组（保留原布局）。')
+        self._log(indents.summary())
         self._insert_title_blank_lines()
         self._log("正在保存最终文档...")
         doc.save(output_path)

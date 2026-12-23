@@ -592,17 +592,31 @@ class WordFormatterGUI:
         list_frame.rowconfigure(0, weight=1)
         list_frame.columnconfigure(0, weight=1)
         
-        if TKDND_AVAILABLE and hasattr(self.file_listbox, 'drop_target_register'):
+        self.placeholder_label = ttk.Label(self.file_listbox, foreground="grey")
+        self.dnd_enabled = False
+        # tkinterdnd2 adds methods even to ordinary Tk widgets. Only a loaded
+        # extension in this interpreter proves that registration can work.
+        if TKDND_AVAILABLE and self.master.tk.call('info', 'commands', '::tkdnd::drop_target'):
             try:
-                self.file_listbox.drop_target_register(DND_FILES)
-                self.file_listbox.dnd_bind('<<Drop>>', self.handle_drop)
+                for target in (self.file_listbox, self.placeholder_label):
+                    target.drop_target_register(DND_FILES)
+                    target.dnd_bind('<<Drop>>', self.handle_drop)
+                self.dnd_enabled = True
             except Exception as e:
+                for target in (self.file_listbox, self.placeholder_label):
+                    try:
+                        target.drop_target_unregister()
+                    except Exception:
+                        pass
                 self.log_to_debug_window(f"拖拽组件初始化失败，已改为按钮添加文件/文件夹：{e}")
+        if self.dnd_enabled:
+            self.log_to_debug_window("文件和文件夹拖拽已启用。")
         else:
-            self.log_to_debug_window("拖拽添加不可用，已改为按钮添加文件/文件夹。")
-        dnd_enabled = TKDND_AVAILABLE and hasattr(self.file_listbox, 'drop_target_register')
-        placeholder_text = "可以拖拽文件或文件夹到这里" if dnd_enabled else "请使用下方按钮添加文件或文件夹"
-        self.placeholder_label = ttk.Label(self.file_listbox, text=placeholder_text, foreground="grey")
+            self.log_to_debug_window("拖拽添加不可用，请使用下方按钮添加文件或文件夹。")
+        self.placeholder_label.configure(text=(
+            "可以拖拽文件或文件夹到这里" if self.dnd_enabled
+            else "请使用下方按钮添加文件或文件夹"
+        ))
         
         file_button_frame = ttk.Frame(file_tab)
         file_button_frame.grid(row=1, column=0, sticky='ew', pady=5)
@@ -1286,6 +1300,7 @@ class WordFormatterGUI:
     def handle_drop(self, event):
         paths = self.master.tk.splitlist(event.data)
         self._add_paths_to_listbox(paths)
+        return 'copy'
 
     def _should_scan_folder(self, folder_path):
         file_count = 0
@@ -1600,8 +1615,6 @@ class WordFormatterGUI:
 
 
 def _create_root():
-    if sys.platform == "darwin":
-        return tk.Tk(), "macOS 下已禁用拖拽组件，请使用按钮添加文件/文件夹。"
     if TKDND_AVAILABLE:
         previous_default_root = getattr(tk, "_default_root", None)
         try:

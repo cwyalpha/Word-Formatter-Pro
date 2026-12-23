@@ -69,7 +69,7 @@ class GuiWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='wfp_gui_workflow_')
         self.addCleanup(self.directory.cleanup)
-        self.folder = Path(self.directory.name)
+        self.folder = Path(self.directory.name).resolve()
         self.state_path = self.folder / 'gui_state.json'
         self.path_patch = patch('wfp_gui.get_gui_state_path', return_value=self.state_path)
         self.path_patch.start()
@@ -549,3 +549,77 @@ class GuiWorkflowTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+class DragAndDropTests(unittest.TestCase):
+    def test_macos_attempts_native_dnd_root(self):
+        sentinel = object()
+        with patch.object(wfp_gui.sys, 'platform', 'darwin'), \
+             patch.object(wfp_gui, 'TKDND_AVAILABLE', True), \
+             patch.object(wfp_gui.TkinterDnD, 'Tk', return_value=sentinel) as create:
+            root, error = wfp_gui._create_root()
+        self.assertIs(root, sentinel)
+        self.assertIsNone(error)
+        create.assert_called_once()
+
+    def make_gui(self, native):
+        directory = tempfile.TemporaryDirectory(prefix='wfp_dnd_')
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name).resolve()
+        root = wfp_gui.TkinterDnD.Tk() if native else tk.Tk()
+        self.addCleanup(self.destroy_root, root)
+        root.withdraw()
+        with patch('wfp_gui.get_gui_state_path',return_value=self.folder/'state.json'), \
+             patch.object(wfp_gui.WordFormatterGUI,'load_initial_config'):
+            gui = wfp_gui.WordFormatterGUI(root)
+        gui.load_defaults()
+        return root, gui
+
+    @staticmethod
+    def destroy_root(root):
+        for identifier in root.tk.call('after','info'):
+            root.after_cancel(identifier)
+        root.destroy()
+
+    def test_plain_tk_fallback_uses_button_hint_without_tcl_error(self):
+        root, gui = self.make_gui(False)
+        self.assertFalse(gui.dnd_enabled)
+        self.assertIn('请使用下方按钮', gui.placeholder_label.cget('text'))
+        gui._drain_log_queue()
+        self.assertNotIn('invalid command name', gui.debug_text.get('1.0','end'))
+
+    def test_native_registration_and_drop_with_unicode_spaces_braces_and_folder(self):
+        root, gui = self.make_gui(True)
+        self.assertTrue(gui.dnd_enabled)
+        self.assertIn('可以拖拽',gui.placeholder_label.cget('text'))
+        self.assertTrue(root.tk.call('bind',str(gui.file_listbox),'<<Drop>>'))
+        self.assertTrue(root.tk.call('bind',str(gui.placeholder_label),'<<Drop>>'))
+        first=self.folder/'中文 文件 {一}.txt'
+        first.write_text('中文测试',encoding='utf-8')
+        folder=self.folder/'批量 文件夹';folder.mkdir()
+        second=folder/'文档 二.md';second.write_text('# 标题',encoding='utf-8')
+        (folder/'ignore.bin').write_bytes(b'ignored')
+        # A real Tcl list, as supplied by the native DnD extension.
+        payload=root.tk.call('format','%s',root.tk.call('list',str(first),str(folder)))
+        event=SimpleNamespace(data=payload)
+        self.assertEqual(gui.handle_drop(event),'copy')
+        self.assertEqual(set(gui.file_listbox.get(0,tk.END)),{str(first),str(second)})
+        gui.handle_drop(event)
+        self.assertEqual(gui.file_listbox.size(),2)
+        gui._drain_log_queue()
+        log=gui.debug_text.get('1.0','end')
+        self.assertNotIn('invalid command name',log)
+        self.assertNotIn('macOS 下已禁用',log)
+
+    @unittest.skipUnless(wfp_gui.sys.platform == 'darwin', 'Cocoa drag callback')
+    def test_cocoa_drop_callback_reaches_registered_placeholder(self):
+        root, gui = self.make_gui(True)
+        first=self.folder/'从访达导入 {中文 空格}.txt'
+        first.write_text('中文测试',encoding='utf-8')
+        payload=root.tk.call('format','%s',root.tk.call('list',str(first)))
+        target=str(gui.placeholder_label)
+        types=root.tk.call('tkdnd::platform_specific_types',(wfp_gui.DND_FILES,))
+        root.tk.call('tkdnd::macdnd::HandleEnter',target,'finder',types)
+        self.assertEqual(root.tk.call('tkdnd::macdnd::HandlePosition',target,0,0),'copy')
+        self.assertEqual(root.tk.call('tkdnd::macdnd::HandleDrop',target,payload),'copy')
+        self.assertEqual(gui.file_listbox.get(0,tk.END),(str(first),))

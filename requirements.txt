@@ -1,6 +1,7 @@
 python-docx>=1.1.0
 lxml>=5.2
 fonttools>=4.53,<5
-tkinterdnd2>=0.4.2
+tkinterdnd2>=0.7.0; platform_system == "Darwin"
+tkinterdnd2>=0.4.2; platform_system != "Darwin"
 pyinstaller>=6.0
 pywin32>=306; platform_system == "Windows"

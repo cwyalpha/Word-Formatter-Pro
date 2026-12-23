@@ -237,6 +237,8 @@ def pyinstaller_base(py: Path, target: str) -> list[str]:
         "wfp_numbering",
         "--hidden-import",
         "wfp_signature",
+        "--hidden-import",
+        "wfp_gui_tests",
         "--collect-submodules",
         "fontTools.ttLib",
         "--add-data",

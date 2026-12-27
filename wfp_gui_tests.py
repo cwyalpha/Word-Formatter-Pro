@@ -101,6 +101,97 @@ class GuiWorkflowTests(unittest.TestCase):
         self.gui.main_pane.sashpos(0, 360)
         self.root.update()
 
+    def test_sample_checkbox_images_click_space_and_disabled(self):
+        from wfp_extract_gui import Preview
+        from wfp_extract import Report
+        self.root.deiconify()
+        self.root.update()
+        preview = Preview(self.gui, Report(samples=[('sample', {'margin_top': 3.3})]))
+        tree = preview.tree
+        self.root.update()
+
+        def point(key, column):
+            x, y, width, height = tree.bbox(key, column)
+            self.assertGreaterEqual(height, preview.icons['on'].height())
+            return dict(x=x + width // 2, y=y + height // 2)
+
+        def click(key, column='#0'):
+            pos = point(key, column)
+            for event in ('<Motion>', '<ButtonPress-1>', '<ButtonRelease-1>'):
+                tree.event_generate(event, **pos)
+            self.root.update()
+
+        def icon(key):
+            return str(tree.item(key, 'image')[0])
+
+        self.assertEqual(icon('margin_top'), str(preview.icons['on']))
+        # Native pointer motion may replace a synthetic Motion before Tk dispatches it.
+        preview.hover(SimpleNamespace(**point('margin_top', '#0')))
+        self.assertEqual(str(tree.cget('cursor')), 'hand2')
+        click('margin_top')
+        self.assertEqual(icon('margin_top'), str(preview.icons['off']))
+        self.assertNotIn('margin_top', preview.selected)
+        tree.focus_force()
+        self.root.update()
+        tree.event_generate('<space>')
+        self.root.update()
+        self.assertIn('margin_top', preview.selected)
+        click('margin_top', 'option')
+        self.assertIn('margin_top', preview.selected)
+        click('margin_bottom')
+        preview.hover(SimpleNamespace(**point('margin_bottom', '#0')))
+        self.assertEqual(str(tree.cget('cursor')), '')
+        self.assertEqual(icon('margin_bottom'), str(preview.icons['disabled']))
+        self.assertNotIn('margin_bottom', preview.selected)
+        preview.window.destroy()
+
+    def test_sample_preview_apply_cancel_and_default_isolation(self):
+        from wfp_extract_gui import Preview
+        from wfp_extract import Report
+        gui = self.gui
+        file = Path(gui.default_config_path)
+        file.write_text('{"title_size": 24, "body_size": 13}', encoding='utf-8')
+        original = file.read_bytes()
+        before = gui.collect_config()
+        gui.output_dir_var.set(str(self.folder))
+        report = Report(samples=[('a', {'body_font': '宋体', 'body_size': 15, 'h3_size': 14}),
+                                 ('b', {'body_font': '宋体', 'body_size': 15})])
+        preview = Preview(gui, report)
+        self.root.update()
+        self.assertNotIn('h3_size', preview.selected)
+        preview.window.destroy()
+        self.assertEqual(gui.collect_config(), before)
+        preview = Preview(gui, report)
+        preview.toggle('h3_size')
+        preview.toggle('body_size')
+        preview.apply()
+        config = gui.collect_config()
+        self.assertEqual(config['body_font'], '宋体')
+        self.assertEqual(config['body_size'], 13)
+        self.assertEqual(config['h3_size'], 14)
+        self.assertEqual(config['title_size'], 24)
+        self.assertEqual(gui.output_dir_var.get(), str(self.folder))
+        self.assertEqual(file.read_bytes(), original)
+
+    def test_sample_picker_runs_background_and_preserves_batch(self):
+        import time
+        from wfp_extract_gui import choose
+        from wfp_extract_tests import body
+        sample = self.folder / '样本.docx'
+        body().save(sample)
+        gui = self.gui
+        before = gui.collect_config()
+        with patch('wfp_extract_gui.filedialog.askopenfilenames', return_value=[str(sample)]), \
+             patch('wfp_extract_gui.Preview') as preview:
+            choose(gui)
+            end = time.monotonic() + 6
+            while gui.is_processing and time.monotonic() < end:
+                self.root.update()
+                time.sleep(.02)
+            preview.assert_called_once()
+            self.assertEqual(preview.call_args.args[1].candidate('body_font'), ('仿宋', '推荐'))
+        self.assertEqual(gui.collect_config(), before)
+
     def test_third_level_and_enumeration_choices(self):
         gui = self.gui
         defaults = {'h3_font': 'inherit', 'h3_size': 'inherit', 'h3_bold': 'preserve', 'enumeration_bold_mode': 'off'}

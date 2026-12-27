@@ -491,12 +491,57 @@ def add_config_override_args(parser):
     parser.add_argument("--disable-normalize-punctuation", action="store_true", help="关闭符号标准化")
 
 
+def extract_config(args):
+    from wfp_extract import LABELS, extract
+
+    try:
+        base, source = load_config(args.config)
+        output = Path(args.output).expanduser().resolve() if args.output else None
+        paths = [Path(p).expanduser() for p in args.paths]
+        if output and (output.suffix.lower() != '.json' or
+                       any(output == p.resolve() or (output.exists() and p.exists() and output.samefile(p))
+                           for p in paths)):
+            raise ValueError("输出必须是独立的 JSON 文件")
+        report = extract(paths, soffice=args.soffice, timeout=args.soffice_timeout,
+                         log=_stderr_log(args.verbose))
+        for error in report.errors:
+            print(f"跳过 {error}", file=sys.stderr)
+        if not report.samples:
+            raise ValueError("没有可分析的样本文档，未生成配置")
+        print(f"有效 {len(report.samples)} 份，重复 {len(report.duplicates)} 份，"
+              f"经转换 {len(report.converted)} 份。未提取项使用 {source}", file=sys.stderr)
+        if report.converted:
+            print("旧格式转换可能影响样式，请复核。", file=sys.stderr)
+        for key, label in LABELS.items():
+            _, state = report.candidate(key)
+            if args.verbose or state not in ('推荐', '未识别'):
+                print(f"{label}（{state}） {report.describe(key)}", file=sys.stderr)
+        payload = json.dumps(report.config(base), ensure_ascii=False, indent=2)
+        if output:
+            output.write_text(payload + '\n', encoding='utf-8')
+        else:
+            print(payload)
+        return 0
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"提取失败：{exc}", file=sys.stderr)
+        return 1
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Word Formatter Pro CLI：将 doc/docx/wps/txt/md 按公文排版规则格式化为 docx。"
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    extract = subparsers.add_parser("extract-config", help="从一份或多份公文提取排版配置（实验性）")
+    extract.add_argument("paths", nargs="+", help="DOCX、DOC 或 WPS 样本文件")
+    extract.add_argument("-o", "--output", help="配置 JSON 输出路径，省略时输出到标准输出")
+    extract.add_argument("--config", help="未识别项采用的基础配置，默认沿用 CLI 配置加载规则")
+    extract.add_argument("--soffice", help="LibreOffice soffice 路径")
+    extract.add_argument("--soffice-timeout", type=int, default=120, help="旧格式单文件转换超时秒数")
+    extract.add_argument("-v", "--verbose", action="store_true", help="在 stderr 显示各项票数及转换日志")
+    extract.set_defaults(func=extract_config)
 
     fmt = subparsers.add_parser("format", help="格式化单文件、多文件或目录")
     fmt.add_argument("paths", nargs="*", help="输入文件或目录，可一次传入多个")

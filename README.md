@@ -8,6 +8,8 @@ Word-Formatter-Pro 是一款面向公文、报告和常规 Word 文档的桌面�
 
 ## 主要功能
 
+*   **从样本文档提取格式（实验性）**：选择一份或多份参考公文，预览各项格式及票数，勾选后应用到当前选项，或另存为可复用的排版配置。
+
 *   **基于公文标准**：内置默认参数参考常用公文排版规范，包含页边距、页码、字体、字号、行距、标题层级等设置。
 *   **一键式排版**：添加文件、文件夹或直接粘贴文本后，点击“开始排版”即可生成处理后的 Word 文档。
 *   **安全副本处理**：原始文件不会被直接修改，程序会在系统临时目录中的安全副本或转换后的 `.docx` 上执行排版，临时文件使用带进程 ID 和随机后缀的命名方式，降低重名覆盖风险。
@@ -44,6 +46,20 @@ Word-Formatter-Pro 是一款面向公文、报告和常规 Word 文档的桌面�
 *   **自包含 Skill**：`skills/doc-format` 的 `scripts` 目录包含完整 CLI、核心逻辑、默认配置和测试代码，单独安装 `doc-format` 文件夹后也可运行。
 *   **内置单元测试**：可通过 `python wfp.py --test`、`python wfp_cli.py test` 或 Skill 中的 `python scripts/wfp_cli.py test` 运行内置测试。
 *   **正则预编译**：常用文本识别、Markdown 清理、标题判断、附件判断和表格数字判断的正则表达式已提升为模块级预编译常量，减少循环中的重复编译。
+
+### 从样本文档提取格式（实验性）
+
+在右侧配置区点击 **从样本文档提取格式（实验性）**，选择一份或多份已排好版的同类公文。样本只在本地读取，不加入待排版列表。DOCX 可直接读取。DOC、WPS 优先使用 Windows 上可用的 WPS 或 Word，也可通过 LibreOffice 转换临时副本。转换后的字体和布局请复核。无法转换的文件会跳过并记录原因。
+
+1. 查看页边距、页脚、正文、标题、附件标识、图表标题和表格等候选格式。点击行查看票数分布，点击首列或按空格勾选。
+2. 同一个文件按内容去重。文档内先判断各项是否一致，正文至少需要两个有效段落。文档间按选项分别投票，每份一票，缺项不计入。多份有效样本中，至少两票且严格过半才默认勾选。只有一份有效样本时使用其文内可靠结果。
+3. **应用配置会替换界面中未保存的设置**。未选、冲突或缺失的项目使用“保存为默认”的设置，未保存过则用内置默认。取消不改变现有选项。应用后可另存为 JSON 或保存为默认。
+
+![样本文档格式提取预览](sample-preview.png)
+
+处理开关沿用默认配置。例如，提取到表格或数字字母字体后，如需实际应用，请检查相应开关。复杂分节、表格样式、特殊字体及自动编号可能影响识别，建议抽查排版结果。
+
+命令行可用 `python wfp_cli.py extract-config 样本1.docx 样本2.doc -o 单位模板.json -v`。省略 `-o` 时输出 JSON 到标准输出。未识别项依次采用 `--config` 指定的基础配置或当前目录的 `wfp_config.json`，缺项用内置默认值。排版时通过 `--config 单位模板.json` 使用提取结果。
 
 ### 可配置排版参数
 
@@ -134,8 +150,8 @@ python wfp_cli.py format input.docx -o output.docx --set enable_title_after_blan
 1.  **下载程序**：访问项目的 [Github Releases](https://github.com/cwyalpha/Word-Formatter-Pro/releases) 或 [Gitee Releases](https://gitee.com/cwyalpha/Word-Formatter-Pro/releases) 页面下载对应系统的成品程序。Windows 用户下载 `.exe`；Kylin/Linux 用户下载 `.AppImage`；macOS Apple Silicon 用户下载 `macOS-arm64.app.zip`。
 2.  **运行程序**：Windows 下双击 `.exe` 即可使用；macOS 下解压 `.zip` 后双击 `.app`，未签名首次运行如遇系统拦截，可在“系统设置 > 隐私与安全性”中允许打开；Kylin/Linux 下运行发布包中的 `.AppImage`。如果系统未自动赋予执行权限，可在程序目录执行：
     ```bash
-    chmod +x Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
-    ./Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
+    chmod +x Word-Formatter-Pro.v2.8.1.Kylin-V10.x86_64.AppImage
+    ./Word-Formatter-Pro.v2.8.1.Kylin-V10.x86_64.AppImage
     ```
 3.  **可选依赖**：`.docx/.txt/.md` 可直接处理。Windows 下如需完整处理 `.doc/.wps`、修订和自动编号转文本，请确保已安装 **Microsoft Office** 或 **WPS Office**；macOS/Kylin/UOS/Linux 下通过 Python 默认转换自动编号，不调用 WPS/Word。如需在 macOS/Kylin/Linux 下处理 `.wps/.doc` 旧格式，请安装 LibreOffice：
     ```bash
@@ -181,10 +197,10 @@ python wfp_cli.py format input.docx -o output.docx --set enable_title_after_blan
 项目提供 `packaging/build_release.py`，打包时会创建干净的构建 venv，避免把开发机全局环境中的无关依赖一起打进程序。PyInstaller 不支持跨系统交叉打包，请在目标系统上运行对应命令：
 
 ```bash
-# macOS Apple Silicon：生成 release/Word-Formatter-Pro.v2.8.0.macOS-arm64.app.zip
+# macOS Apple Silicon：生成 release/Word-Formatter-Pro.v2.8.1.macOS-arm64.app.zip
 python3 packaging/build_release.py macos --arch arm64
 
-# Windows：生成 release/Word-Formatter-Pro.v2.8.0.exe
+# Windows：生成 release/Word-Formatter-Pro.v2.8.1.exe
 python packaging/build_release.py windows
 
 # Kylin/Linux x86_64：准备 Tk、venv、pip 和 AppImage 构建工具
@@ -196,7 +212,7 @@ curl -L -o packaging/tools/appimagetool-x86_64.AppImage \
   https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x packaging/tools/appimagetool-x86_64.AppImage
 
-# 生成 release/Word-Formatter-Pro.v2.8.0.Kylin-V10.x86_64.AppImage
+# 生成 release/Word-Formatter-Pro.v2.8.1.Kylin-V10.x86_64.AppImage
 python3 packaging/build_release.py kylin --arch x86_64 \
   --appimagetool "$PWD/packaging/tools/appimagetool-x86_64.AppImage"
 
@@ -210,17 +226,17 @@ bash packaging/build_uos_docker.sh aarch64
 powershell -ExecutionPolicy Bypass -File packaging/build_uos_docker.ps1 -Arch x86_64
 
 # 生成两个 UOS ARM64 产物：AppImage 和普通可执行文件
-# release/Word-Formatter-Pro.v2.8.0.UOS-V20.aarch64.AppImage
-# release/Word-Formatter-Pro.v2.8.0.UOS-V20.aarch64
+# release/Word-Formatter-Pro.v2.8.1.UOS-V20.aarch64.AppImage
+# release/Word-Formatter-Pro.v2.8.1.UOS-V20.aarch64
 
 # 也可在 x86_64 Docker 环境中通过 Miniforge/conda-forge 固定 Python 3.12
 # 构建 Kylin V10 SP1 版本
 docker build --platform linux/amd64 \
-  -t word-formatter-pro-kylin-builder:2.8.0 \
+  -t word-formatter-pro-kylin-builder:2.8.1 \
   -f packaging/Dockerfile.kylin .
 docker run --rm --platform linux/amd64 \
   -v "$PWD:/workspace" \
-  word-formatter-pro-kylin-builder:2.8.0 \
+  word-formatter-pro-kylin-builder:2.8.1 \
   python packaging/build_release.py kylin --arch x86_64 --reuse-venv \
   --appimagetool /usr/local/bin/appimagetool
 
@@ -328,6 +344,12 @@ A：不同文档的表格结构差异很大，自动调整可能改变原有表�
 A：会。macOS/Kylin/UOS/Linux 的“识别自动编号并转换为文字”默认勾选，包含正文、表格及模块支持的其他文档区域；可在全局选项关闭，或在 CLI 使用 `--set convert_auto_numbering=false`。旧配置缺少该字段时默认开启。编号与原文直接连接，例如 `1.测试`，不新增编号后空白；原文自身空白不由编号预处理删除。预处理保留有效缩进，后续排版仍按当前排版配置执行。不支持的编号保留自动编号并记录警告，继续排版；修订不自动接受。DOC/WPS 需先通过现有 LibreOffice 流程转换为 DOCX。Windows 不显示此开关，优先使用 WPS/Word，不可用时自动回退到 Python；此非 Windows 配置项不控制 Windows 回退。
 
 ## 版本更新记录
+
+### v2.8.1
+
+* 新增“从样本文档提取格式（实验性）”，支持 DOCX 以及通过本机转换器读取的 DOC、WPS。多份样本按内容去重，逐项投票。
+* 提供可勾选的结果预览，显示候选值、默认值和票数。未选项回退到默认配置。应用不会改写已保存的默认值。
+* CLI 和 doc-format Skill 新增 `extract-config`，支持生成可复用的 JSON 配置。详见 [v2.8.1 发布说明](packaging/release-notes-v2.8.1.md)。
 
 ### v2.8.0
 

@@ -90,6 +90,7 @@ except Exception:
     TKDND_AVAILABLE = False
 
 from wfp_config import DEFAULT_CONFIG, FONT_SIZE_MAP, PRESET_FONT_OPTIONS
+from wfp_extract_gui import choose as choose_samples
 from wfp_gui_state import (
     get_gui_state_path, load_gui_state, save_gui_state,
     validate_output_dir, open_output_directory,
@@ -1058,10 +1059,12 @@ class WordFormatterGUI:
         config_buttons = ttk.Frame(right_frame)
         self.config_buttons = config_buttons
         config_buttons.grid(row=1, column=0, sticky='ew', pady=(4, 0))
-        ttk.Button(config_buttons, text="加载配置", command=self.load_config).grid(row=0, column=0, sticky='ew', padx=2, pady=2)
-        ttk.Button(config_buttons, text="保存配置", command=self.save_config).grid(row=0, column=1, sticky='ew', padx=2, pady=2)
-        ttk.Button(config_buttons, text="保存为默认", command=self.save_default_config).grid(row=1, column=0, sticky='ew', padx=2, pady=2)
-        ttk.Button(config_buttons, text="恢复内置默认", command=self.load_defaults).grid(row=1, column=1, sticky='ew', padx=2, pady=2)
+        ttk.Button(config_buttons, text="从样本文档提取格式（实验性）", command=lambda: choose_samples(self)).grid(
+            row=0, column=0, columnspan=2, sticky='ew', padx=2, pady=2)
+        ttk.Button(config_buttons, text="加载配置", command=self.load_config).grid(row=1, column=0, sticky='ew', padx=2, pady=2)
+        ttk.Button(config_buttons, text="保存配置", command=self.save_config).grid(row=1, column=1, sticky='ew', padx=2, pady=2)
+        ttk.Button(config_buttons, text="保存为默认", command=self.save_default_config).grid(row=2, column=0, sticky='ew', padx=2, pady=2)
+        ttk.Button(config_buttons, text="恢复内置默认", command=self.load_defaults).grid(row=2, column=1, sticky='ew', padx=2, pady=2)
         config_buttons.columnconfigure(0, weight=1)
         config_buttons.columnconfigure(1, weight=1)
         for page in self.config_pages.values():
@@ -1389,6 +1392,11 @@ class WordFormatterGUI:
 1. 选择模式并添加内容。
 2. （可选）在"参数设置"区调整格式，可点击各分区旁的 (?) 图标查看具体识别规则。
 3. 点击"开始排版"，并选择输出位置。
+
+【从样本文档提取格式（实验性）】
+选择一份或多份同类公文。DOCX 直接读取，DOC/WPS 需本机转换器，转换后请复核。
+每份去重后的样本每项一票。点击首列勾选候选项，应用时未选项使用已保存的默认配置，
+未保存时使用内置默认。应用会替换当前未保存的调整，保存为默认需另行操作。
 
 【智能识别规则详解】
 - 主标题与副标题:

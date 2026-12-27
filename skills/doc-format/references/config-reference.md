@@ -1,5 +1,11 @@
 # Config Reference
 
+## 从已有文档生成配置
+
+`extract-config` 生成与 `format --config` 兼容的完整 JSON。未确定的选项使用指定基础配置，未指定时读取当前目录的 `wfp_config.json`，其余使用内置默认。桌面版“保存为默认”的文件不会自动用于 CLI。
+
+提取时将行距单位与对应数值、左右缩进与其单位作为一组。超过 4 字符的首行缩进需人工复核，CLI 不自动采纳。样本可以提供表格和西文字体值，是否使用仍由 `enable_table_formatting`、`use_custom_english_font` 控制。详见 [提取示例](cli-reference.md)。
+
 ## 根据用户需求修改配置
 
 当用户要求调整字体、字号、边距、行距、表格、符号等配置时：

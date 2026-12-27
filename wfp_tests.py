@@ -752,6 +752,8 @@ def main(argv=None):
     import wfp_title_after_tests
     import wfp_indent_tests
     import wfp_style_tests
+    import wfp_extract_tests
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(wfp_extract_tests))
     for module in (wfp_numbering_tests, wfp_numbering_integration_tests, wfp_attachment_tests, wfp_signature_tests, wfp_safety_tests, wfp_title_after_tests, wfp_indent_tests, wfp_style_tests):
         suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
     runner = unittest.TextTestRunner(verbosity=2)

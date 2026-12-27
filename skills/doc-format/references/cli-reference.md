@@ -1,5 +1,17 @@
 # CLI Reference
 
+## 提取排版配置（实验性）
+
+```bash
+python scripts/wfp_cli.py extract-config 样本1.docx 样本2.doc 样本3.wps -o template.json -v
+python scripts/wfp_cli.py format 待排版.docx --config template.json -o 结果.docx
+```
+
+- 必须提供至少一个样本文件。旧格式转换依赖与 format 相同，支持 `--soffice` 及 `--soffice-timeout`（默认 120 秒）。
+- 每个选项单独计算。文内按 70% 一致阈值判断，正文至少两个有效段落。按文件内容去重，每份有效文档最多一票。多份样本至少两票且超过有效票数一半才覆盖配置。仅一份有效文档时采用其可确定的格式。
+- 缺失和冲突项沿用 `--config` 指定的配置，未指定时读取当前目录的 `wfp_config.json`，未配置项使用内置默认。不会自动开启表格调整、数字字母单独字体等开关。
+- 省略 `-o` 时输出完整配置 JSON 到 stdout。诊断信息写入 stderr，`-v` 显示各项投票详情。部分失败时继续，全部失败返回 1 并保留已有输出。
+
 ## 命令格式
 
 主命令：

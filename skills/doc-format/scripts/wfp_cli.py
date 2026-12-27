@@ -3,10 +3,15 @@
 
 from __future__ import annotations
 
+import sys
+
+# Keep the portable skill directory clean when running this script.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import argparse
 import json
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 

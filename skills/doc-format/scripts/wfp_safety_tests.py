@@ -26,7 +26,7 @@ from wfp_process import converter_profile_uri, external_program_environment, ext
 def worker_command(*args):
     if getattr(sys, 'frozen', False):
         return [sys.executable, '--test-process-worker'] + list(args)
-    return [sys.executable, str(Path(__file__).resolve()), '--worker'] + list(args)
+    return [sys.executable, '-B', str(Path(__file__).resolve()), '--worker'] + list(args)
 
 
 def worker_main(args):
